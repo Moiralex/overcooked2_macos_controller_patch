@@ -1,4 +1,4 @@
-// Exercise the modified metadata and both P/Invoke methods with the game's Mono.
+// Exercise the modified metadata and the P/Invoke methods with the game's Mono.
 #include <dlfcn.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,10 +28,12 @@ int main(int argc, char **argv) {
     P assembly = mono_domain_assembly_open(domain,argv[3]);assert(assembly);
     P image = mono_assembly_get_image(assembly);
     P klass = mono_class_from_name(image,"","OC2Native");assert(klass);
-    int ids[] = {3819,3826,4020};
-    for (int i=0;i<3;i++) {
+    LOAD(P, mono_compile_method, (P));
+    int ids[] = {3819,3826,4020,4006,12985};
+    for (int i=0;i<5;i++) {
         P method=mono_get_method(image,0x6000000+ids[i],NULL);
         assert(method && mono_method_get_header(method));
+        if (i>=3) assert(mono_compile_method(method));
         fprintf(stderr,"Loaded %s\n",mono_method_get_name(method));
     }
     P bind = mono_class_get_method_from_name(klass,"oc_bind",2);
@@ -48,6 +50,16 @@ int main(int argc, char **argv) {
     P input[]={&id,&axis,&button};
     result=mono_runtime_invoke(read,NULL,input,&exc);
     assert(!exc && result && *(float*)mono_object_unbox(result)==-2.0f);
+    P move = mono_class_get_method_from_name(klass,"oc_move",4);
+    P tick = mono_class_get_method_from_name(klass,"oc_tick",1);
+    assert(move && tick);
+    float x=1, z=0;
+    int key=123, suppressed=0;
+    P motion[]={&key,&x,&z,&suppressed};
+    mono_runtime_invoke(move,NULL,motion,&exc);
+    assert(!exc);
+    mono_runtime_invoke(tick,NULL,input,&exc);
+    assert(!exc);
     if (argc == 5) {
         LOAD(P, mono_method_get_class, (P));
         LOAD(P, mono_object_new, (P, P));
@@ -83,6 +95,14 @@ int main(int argc, char **argv) {
         P setter = mono_get_method(image,0x6000000+4002,NULL);
         P device = mono_object_new(domain,mono_method_get_class(setter));
         P setter_args[] = {&id}, source_args[] = {device};
+        P update=mono_get_method(image,0x6000000+4006,NULL);
+        unsigned long long frame=1;
+        float dt=0.016f;
+        P update_args[]={&frame,&dt};
+        mono_runtime_invoke(setter,device,setter_args,&exc);
+        assert(!exc);
+        mono_runtime_invoke(update,device,update_args,&exc);
+        assert(!exc);
         const char *fields[] = {"AnalogId", "ButtonId"};
         for (int i=0;i<2;++i) {
             P method = mono_get_method(image,0x6000000+ids[i],NULL);

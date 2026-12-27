@@ -1,6 +1,12 @@
 #include "native.c"
 #include <assert.h>
 
+static float values[SLOTS + 1];
+static float poll_test(Pad *pad, int index) {
+    assert(index == 0);
+    return values[pad - pads];
+}
+
 int main(void) {
     const int report[] = {12,13,14,15,9,10,7,8,5,6,11,1,2,3,4};
     for (int i = 0; i < 15; i++) assert(button_index(report[i]) == 5+i);
@@ -28,6 +34,24 @@ int main(void) {
         assert(oc_read(6-i, 16, 1) == i % 2);
         assert(oc_read(6-i, 20, 1) == UNAVAILABLE);
     }
+    // Hold two sticks to the right for 600 updates. An event incorrectly
+    // centers one pad halfway through; the current HID value must win.
+    values[1] = values[2] = 1;
+    for (int frame = 0; frame < 600; frame++) {
+        if (frame == 300) pads[1].axis[0] = 0;
+        for (int i = 1; i <= 2; ++i) {
+            snapshot(&pads[i], poll_test);
+            assert(oc_read(6-i, 0, 0) == 1);
+            assert(oc_read(6-i, 0, 0) == 1);
+        }
+    }
+    assert(pads[1].corrections == 2);
+    values[1] = UNAVAILABLE;
+    snapshot(&pads[1], poll_test);
+    assert(oc_read(5, 0, 0) == 1 && pads[1].failures == 1);
+    values[1] = 0;
+    snapshot(&pads[1], poll_test);
+    assert(oc_read(5, 0, 0) == 0 && oc_read(4, 0, 0) == 1);
     assert(!oc_bind(2, "Wireless Controller"));
     assert(oc_read(2, 0, 0) == UNAVAILABLE);
     puts("Native routing tests passed");

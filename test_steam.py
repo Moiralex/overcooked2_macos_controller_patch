@@ -37,6 +37,16 @@ class TestSteam(unittest.TestCase):
         self.assertEqual(self.dll.read_bytes(), self.original)
         self.assertFalse(self.dll.with_name(game.PLUGIN).exists())
 
+    def test_upgrade_v1_then_manual_restore(self):
+        library = self.dll.with_name(game.PLUGIN)
+        self.dll.with_suffix('.dll.bak').write_bytes(self.original)
+        self.dll.write_bytes(game.assembly.patch(self.original, library, refresh=False))
+        self.assertEqual(game.mode(self.app, self.dll.read_bytes()), 'native-v1')
+        game.apply(self.app, False)
+        self.verify_installed()
+        game.apply(self.app, True)
+        self.assertEqual(self.dll.read_bytes(), self.original)
+
     def test_failed_launch_keeps_patch(self):
         with patch('subprocess.run', side_effect=OSError), self.assertRaises(OSError):
             game.launch(self.app)

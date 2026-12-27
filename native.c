@@ -3,6 +3,8 @@
 #include <IOKit/hid/IOHIDManager.h>
 #include <IOKit/hid/IOHIDUsageTables.h>
 #include <stdio.h>
+#include <math.h>
+#include <time.h>
 #include <string.h>
 
 enum { SLOTS = 4, UNITY_IDS = 11, AXES = 6, BUTTONS = 20 };
@@ -14,6 +16,10 @@ typedef struct {
     float axis[AXES], button[BUTTONS];
     int logged_press, logged_stick, logged_read;
     CFArrayRef elements;
+    unsigned corrections, failures, frames, held_right, centered;
+    uint64_t last_summary;
+    float stick[4];
+    int have_snapshot;
 } Pad;
 static Pad pads[SLOTS + 1];
 static int slots[UNITY_IDS + 1];
@@ -165,6 +171,82 @@ int oc_bind(int id, const char *name) {
     return slot != 0;
 }
 
+// Read only input elements. Their HID values are already maintained by macOS.
+// Do not force a USB report, smooth movement, or expire an unchanged direction.
+static float poll_axis(Pad *pad, int i) {
+    IOHIDElementRef element = pad->axes[i];
+    IOHIDValueRef value = NULL;
+    if (IOHIDDeviceGetValue(pad->device, element, &value) || !value) return UNAVAILABLE;
+    return normalized(IOHIDValueGetIntegerValue(value),
+                      IOHIDElementGetLogicalMin(element),
+                      IOHIDElementGetLogicalMax(element), 0);
+}
+
+static void snapshot(Pad *pad, float (*poll)(Pad *, int)) {
+    for (int i = 0; i < 4; ++i) {
+        if (!pad->axes[i]) continue;
+        float latest = poll(pad, i);
+        if (latest == UNAVAILABLE) {
+            pad->failures++;
+        } else {
+            if (fabsf(latest - pad->axis[i]) > 0.2f) pad->corrections++;
+            pad->axis[i] = latest;
+        }
+        // On failed reads keep the latest HID event, never synthesize zero.
+        pad->stick[i] = pad->axis[i];
+    }
+    pad->have_snapshot = 1;
+}
+
+// Aggregate counters once per second instead of logging on each input read.
+static int due(uint64_t *last) {
+    uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC);
+    if (*last && now - *last < 1000000000ULL) return 0;
+    *last = now;
+    return 1;
+}
+
+void oc_tick(int id) {
+    if (id < 1 || id > UNITY_IDS || !slots[id]) return;
+    Pad *pad = &pads[slots[id]];
+    if (!pad->device) return;
+    snapshot(pad, poll_axis);
+    float x = pad->stick[0], y = pad->stick[1];
+    ++pad->frames;
+    pad->held_right += x > 0.7f;
+    pad->centered += x*x + y*y <= 0.04f;
+    if (due(&pad->last_summary)) {
+        fprintf(stderr, "[OC2Native] pad=%d x=%.2f y=%.2f ticks=%u right=%u center=%u corrected=%u failures=%u\n",
+                slots[id], x, y, pad->frames, pad->held_right, pad->centered,
+                pad->corrections, pad->failures);
+        pad->frames = pad->held_right = pad->centered = pad->corrections = pad->failures = 0;
+    }
+}
+
+void oc_move(int key, float x, float z, int suppressed) {
+    typedef struct {
+        int key;
+        uint64_t last;
+        unsigned steps, right, centered, suppressed;
+    } Movement;
+    static Movement players[SLOTS];
+    Movement *m = players;
+    for (int i = 0; i < SLOTS; ++i) {
+        if (players[i].key == key) { m = &players[i]; break; }
+        if (players[i].last < m->last) m = &players[i];
+    }
+    if (m->key != key) *m = (Movement){ .key = key };
+    ++m->steps;
+    m->right += x > 0.7f;
+    m->centered += x*x + z*z <= 0.04f;
+    m->suppressed += !!suppressed;
+    if (due(&m->last)) {
+        fprintf(stderr, "[OC2Native] chef=%x x=%.2f z=%.2f steps=%u right=%u center=%u suppressed=%u\n",
+                (unsigned)key, x, z, m->steps, m->right, m->centered, m->suppressed);
+        m->steps = m->right = m->centered = m->suppressed = 0;
+    }
+}
+
 float oc_read(int id, int index, int button) {
     if (id < 1 || id > UNITY_IDS || !slots[id] || index < 0) return UNAVAILABLE;
     Pad *pad = &pads[slots[id]];
@@ -178,5 +260,6 @@ float oc_read(int id, int index, int button) {
         }
         return pad->button[index];
     }
-    return index < AXES && pad->axes[index] ? pad->axis[index] : UNAVAILABLE;
+    if (index >= AXES || !pad->axes[index]) return UNAVAILABLE;
+    return index < 4 && pad->have_snapshot ? pad->stick[index] : pad->axis[index];
 }

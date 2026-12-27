@@ -41,6 +41,8 @@ def mode(app, data):
     for plugin in ((app / DLL).with_name(PLUGIN), BUILD / PLUGIN):
         if data == assembly.patch(original, plugin):
             return 'native'
+        if data == assembly.patch(original, plugin, refresh=False):
+            return 'native-v1'
     raise ValueError('Unknown or updated DLL. Refusing to overwrite it.')
 
 

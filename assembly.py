@@ -36,19 +36,25 @@ def add(heap, data):
     return offset
 
 
-def bridge(streams, library):
+def bridge(streams, library, refresh):
     tables, strings, _, _, blobs = streams
     rows = table_rows(tables)
     # New static type appended after the final original type. Existing tokens
-    # keep their row IDs. Both P/Invokes omit optional parameter metadata.
+    # keep their row IDs. The P/Invokes omit optional parameter metadata.
     name = add(strings, b'OC2Native\0')
     rows[2] += pack('<IIIHHH', 0x100181, name, 0, (0xb3 << 2) | 1, 14818, 17591)
     rows[26] = bytearray(pack('<I', add(strings, str(library).encode() + b'\0')))
     rows[28] = bytearray()
-    for rid, method, signature in (
+    calls = [
         (17591, b'oc_bind\0', bytes.fromhex('05 00 02 08 08 0e')),
         (17592, b'oc_read\0', bytes.fromhex('06 00 03 0c 08 08 08')),
-    ):
+    ]
+    if refresh:
+        calls.extend([
+            (17593, b'oc_tick\0', bytes.fromhex('04 00 01 01 08')),
+            (17594, b'oc_move\0', bytes.fromhex('07 00 04 01 08 0c 0c 08')),
+        ])
+    for rid, method, signature in calls:
         name = add(strings, method)
         # PreserveSig, public static hidebysig pinvokeimpl, cdecl ANSI.
         rows[6] += pack('<IHHIIH', 0, 0x80, 0x2096, name, add(blobs, signature), 12887)
@@ -66,7 +72,7 @@ def hook(original, rows, section, rid, prefix):
     code = prefix(old) + old
     # All original branches remain relative to the unchanged original body.
     pack_into('<I', rows[6], offset, SECTION + len(section))
-    section.extend(align(pack('<HHII', flags, max(stack, 3), len(code), locals_token) + code))
+    section.extend(align(pack('<HHII', flags, max(stack, 4 if rid == 12985 else 3), len(code), locals_token) + code))
 
 
 def read_prefix(old, button):
@@ -80,7 +86,7 @@ def read_prefix(old, button):
     return head + bytes.fromhex('25 22 000000c0 2e') + bytes([len(result)]) + result + b'\x26'
 
 
-def patch(original, library):
+def patch(original, library, refresh=True):
     if hashlib.sha256(original).hexdigest() != BASE:
         raise ValueError('Need an original, supported macOS Assembly-CSharp.dll')
     data = bytearray(original)
@@ -100,13 +106,28 @@ def patch(original, library):
             raise ValueError('Unexpected profile label')
         heap[pos:pos+size+1] = bytes([len(label)+1]) + label + bytes(size-len(label))
 
-    rows = bridge(streams, library)
+    rows = bridge(streams, library, refresh)
     section = bytearray()
     # DetectJoystickDevice(this, id, name): skip duplicate physical devices.
     bind = bytes.fromhex('03 04 28') + pack('<I', 0x06000000+17591) + bytes.fromhex('2d 01 2a')
     hook(original, rows, section, 4020, lambda old: bind)
     hook(original, rows, section, 3819, lambda old: read_prefix(old, False))
     hook(original, rows, section, 3826, lambda old: read_prefix(old, True))
+
+    if refresh:
+        # UnityInputDevice.Update: take one snapshot before either side of an
+        # axis is read. JoystickId getter is MethodDef 4001.
+        tick = bytes.fromhex('02 28 a10f0006 28') + pack('<I', 0x06000000+17593)
+        hook(original, rows, section, 4006, lambda old: tick)
+        # Update_MovementSuppression(this, dt, Vector3 movement). Observe the
+        # incoming X/Z and prior suppression flag without changing either.
+        move = bytes.fromhex(
+            '02 28 cb01000a '  # object.GetHashCode (per controller instance)
+            '0f02 7b7600000a '  # movement.x
+            '0f02 7bd800000a '  # movement.z
+            '02 7ba2280004 28'
+        ) + pack('<I', 0x06000000+17594)
+        hook(original, rows, section, 12985, lambda old: move)
 
     ids = sorted(rows)
     mask = sum(1 << i for i in ids)

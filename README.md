@@ -51,13 +51,15 @@ Restore before moving the game or changing versions.
 
 ## How it works
 
-The patch adds a managed bridge and redirects three InControl methods.
+The patch adds a managed bridge and hooks four InControl methods and observes chef movement.
 DetectJoystickDevice accepts Microsoft GamePad-1 through -4 and records
 the actual Steam suffix for each Unity ID. Physical joystick duplicates
 are skipped. Unity's keyboard path is separate. UnityAnalogSource.GetValue
 and UnityButtonSource.GetState ask a native x86_64 plugin for the matching
 input. It listens for virtual HID gamepads on the main run loop and caches
-each device independently. Missing devices or unsupported controls use
+each device independently. UnityInputDevice.Update refreshes both sticks
+from macOS once per input update. All directional reads share that snapshot.
+A failed read retains the last event. Missing devices or unsupported controls use
 the original Unity read. An HID open error means native polling is unavailable.
 The Steam Xbox HID descriptor on this Mac defines the button translation.
 Other layouts and hot-plug behavior still need live testing.
@@ -65,3 +67,15 @@ Other layouts and hot-plug behavior still need live testing.
 Only the original build fingerprint is accepted as patch input. Binary offsets
 and metadata tokens are specific to it. Do not change the hash to force another
 build. Generated libraries, managed assemblies and game assets stay out of Git.
+
+## Diagnosing a stop while holding right
+
+Hold both sticks right in a clear lane and keep holding for three seconds
+after a stop. The Steam launch writes per-second summaries in Unity's
+Player.log. Search for [OC2Native]. The pad lines count updates with raw X
+above 0.7, center readings, corrections relative to events, and failed polls.
+The chef lines count movement steps at the entrance to Update_MovementSuppression,
+including the incoming X/Z and the suppression flag from the previous step.
+Chef identifiers are instance hashes, not pad numbers. Compare proportions
+within each line, since movement steps and device ticks can run at different
+rates. A held input at both stages points to later movement or physics logic.
