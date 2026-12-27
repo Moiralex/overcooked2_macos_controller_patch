@@ -1,4 +1,4 @@
-// macOS HID input for Steam's virtual Xbox pads. Called on Unity's main thread.
+// macOS HID input for physical and Steam virtual gamepads. Called on Unity's main thread.
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/hid/IOHIDManager.h>
 #include <IOKit/hid/IOHIDUsageTables.h>
@@ -17,6 +17,8 @@ static enum Model assigned[UNITY_IDS + 1];
 typedef struct {
     enum Model model;
     IOHIDElementRef hat;
+    uint8_t report[1024];
+    unsigned report_id, packets;
     IOHIDDeviceRef device;
     IOHIDElementRef axes[AXES], buttons[BUTTONS];
     float axis[AXES], button[BUTTONS];
@@ -79,7 +81,55 @@ static void button_event(Pad *pad, int i, int pressed) {
     pad->button[i] = pressed;
 }
 
+// Bluetooth enhanced mode sends live controls in a vendor report while
+// macOS can keep exposing the last standard report through generic elements.
+// Report layout reference: SDL src/joystick/hidapi/SDL_hidapi_ps4.c
+static int ds4_packet(Pad *pad, uint32_t id, const uint8_t *data, size_t size) {
+    if (!data || !size || pad->model != DS4) return 0;
+    if (!id) id = data[0];
+    // IOHID can supply the report ID separately. For the standard DS4
+    // formats, use the expected payload length to distinguish both cases.
+    if (id == 1) {
+        if (size == 10 || size == 64) {
+            if (*data != id) return 0;
+            data++;
+        } else if (size != 9 && size != 63) return 0;
+    } else if (id >= 0x11 && id <= 0x19) {
+        if (size >= 78 && *data == id) data++;
+        else if (size < 77 || !(data[0] & 0x80)) return 0;
+        if (!(data[0] & 0x80)) return 0;
+        data += 2;
+    } else return 0;
+
+    if (!pad->report_id) {
+        // Discard any held button left behind by a stale standard report.
+        pad->pending = 0;
+    }
+    if (pad->report_id != id)
+        fprintf(stderr, "[OC2Native] DS4 raw report=0x%x length=%zu\n", id, size);
+    pad->report_id = id;
+    pad->packets++;
+    for (int i=0; i<4; ++i) pad->axis[i] = normalized(data[i], 0, 255, 0);
+    pad->axis[4] = normalized(data[7], 0, 255, 1);
+    pad->axis[5] = normalized(data[8], 0, 255, 1);
+    for (int i=5; i<=8; ++i) button_event(pad, i, hat_down(data[4] & 15, i));
+    unsigned bits = (data[4] >> 4) | ((unsigned)data[5] << 4) | ((unsigned)data[6] << 12);
+    for (int usage=1; usage<=13; ++usage) {
+        int i = physical_button(DS4, usage);
+        if (i >= 0) button_event(pad, i, !!(bits & (1u << (usage-1))));
+    }
+    return 1;
+}
+
+static void ds4_input(void *ctx, IOReturn status, void *sender, IOHIDReportType type,
+                      uint32_t id, uint8_t *data, CFIndex length) {
+    Pad *pad = ctx;
+    if (!status && type == kIOHIDReportTypeInput && sender == pad->device && length > 0)
+        ds4_packet(pad, id, data, (size_t)length);
+}
+
 static void sample(Pad *pad, IOHIDValueRef value) {
+    if (pad->report_id || IOHIDValueGetLength(value) > sizeof(long)) return;
     IOHIDElementRef element = IOHIDValueGetElement(value);
     long v = IOHIDValueGetIntegerValue(value);
     if (element == pad->hat) {
@@ -208,6 +258,9 @@ static void connected(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef d
         IOHIDValueRef initial = NULL;
         if (!IOHIDDeviceGetValue(device, e, &initial) && initial) sample(pad, initial);
     }
+    if (model == DS4)
+        IOHIDDeviceRegisterInputReportCallback(device, pad->report, sizeof(pad->report),
+                                               ds4_input, pad);
     if (direct) pair_physical();
     fprintf(stderr, "[OC2Native] %s X=%d Y=%d A=%d\n", name,
             !!pad->axes[0], !!pad->axes[1], !!pad->buttons[16]);
@@ -218,7 +271,7 @@ static void start(void) {
     if (attempted) return;
     attempted = 1;
     fprintf(stderr, "[OC2Native] %s stick and button snapshots enabled\n",
-            direct ? "v4 physical" : "v3");
+            direct ? "v5 physical" : "v3");
     manager = IOHIDManagerCreate(NULL, 0);
     if (!manager) return;
     int gamepad = kHIDUsage_GD_GamePad, desktop = kHIDPage_GenericDesktop;
@@ -296,8 +349,8 @@ static float poll_button(Pad *pad, int i) {
 
 static void snapshot(Pad *pad, float (*poll)(Pad *, int), float (*button_poll)(Pad *, int)) {
     for (int i = 0; i < 4; ++i) {
-        if (!pad->axes[i]) continue;
-        float latest = poll(pad, i);
+        if (!pad->axes[i] && !pad->report_id) continue;
+        float latest = pad->report_id ? pad->axis[i] : poll(pad, i);
         if (latest == UNAVAILABLE) {
             pad->failures++;
         } else {
@@ -309,8 +362,8 @@ static void snapshot(Pad *pad, float (*poll)(Pad *, int), float (*button_poll)(P
     }
     unsigned held = 0;
     for (int i = 0; i < BUTTONS; ++i) {
-        if (!pad->buttons[i]) continue;
-        float latest = button_poll(pad, i);
+        if (!pad->buttons[i] && !pad->report_id) continue;
+        float latest = pad->report_id ? pad->button[i] : button_poll(pad, i);
         if (latest == UNAVAILABLE) {
             pad->failures++;
         } else {
@@ -347,9 +400,10 @@ void oc_tick(int id) {
     pad->held_right += x > 0.7f;
     pad->centered += x*x + y*y <= 0.04f;
     if (due(&pad->last_summary)) {
-        fprintf(stderr, "[OC2Native] pad=%d x=%.2f y=%.2f ticks=%u right=%u center=%u corrected=%u failures=%u presses=%u short=%u buttonCorrections=%u\n",
+        fprintf(stderr, "[OC2Native] pad=%d x=%.2f y=%.2f ticks=%u right=%u center=%u corrected=%u failures=%u presses=%u short=%u buttonCorrections=%u rawPackets=%u\n",
                 slots[id], x, y, pad->frames, pad->held_right, pad->centered,
-                pad->corrections, pad->failures, pad->presses, pad->taps, pad->button_corrections);
+                pad->corrections, pad->failures, pad->presses, pad->taps, pad->button_corrections, pad->packets);
+        pad->packets = 0;
         pad->presses = pad->taps = pad->button_corrections = 0;
         pad->frames = pad->held_right = pad->centered = pad->corrections = pad->failures = 0;
     }
@@ -385,7 +439,7 @@ float oc_read(int id, int index, int button) {
     Pad *pad = &pads[slots[id]];
     if (!pad->device) return UNAVAILABLE;
     if (button) {
-        if (index >= BUTTONS || !pad->buttons[index]) return direct ? 0 : UNAVAILABLE;
+        if (index >= BUTTONS || (!pad->buttons[index] && !pad->report_id)) return direct ? 0 : UNAVAILABLE;
         int pressed = pad->have_snapshot ? !!(pad->down & (1u << index)) : pad->button[index];
         if (index == 16 && pressed && !pad->logged_read) {
             fprintf(stderr, "[OC2Native] GamePad-%d A read by InControl (Unity %d)\n",
@@ -394,6 +448,11 @@ float oc_read(int id, int index, int button) {
         }
         return pressed;
     }
-    if (index >= AXES || !pad->axes[index]) return direct ? 0 : UNAVAILABLE;
-    return index < 4 && pad->have_snapshot ? pad->stick[index] : pad->axis[index];
+    if (index >= AXES || (!pad->axes[index] && !pad->report_id)) return direct ? 0 : UNAVAILABLE;
+    float value = index < 4 && pad->have_snapshot ? pad->stick[index] : pad->axis[index];
+    // Physical Xbox sticks report positive Y upwards. The Mac profile
+    // expects negative Y upwards. Steam and DualShock already use that sign.
+    if (direct && pad->model == XBOX && (index == 1 || index == 3) && value != UNAVAILABLE)
+        return -value;
+    return value;
 }

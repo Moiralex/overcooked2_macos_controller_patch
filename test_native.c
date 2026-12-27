@@ -85,6 +85,43 @@ int main(void) {
     assert(oc_direct(4, " DUALSHOCK 4 Wireless Controller"));
     assert(slots[3] == 2 && slots[4] == 1);
     assert(oc_read(3,0,0) == 1 && oc_read(4,0,0) == 0);
+    // Xbox physical Y is positive up. Correct both sticks exactly once.
+    pads[2].axes[1] = pads[2].axes[3] = pads[2].axes[5] = pads[2].axes[0];
+    pads[2].stick[1] = 0.875f;
+    pads[2].stick[3] = -0.75f;
+    pads[2].axis[5] = 0.5f;
+    assert(oc_read(3,1,0) == -0.875f && oc_read(3,3,0) == 0.75f);
+    assert(oc_read(3,0,0) == 1 && oc_read(3,5,0) == 0.5f);
+
+    // DS4 Bluetooth enhanced report, including the report ID. Simulate a
+    // stale generic X element. A snapshot must never overwrite raw inputs.
+    Pad *sony = &pads[1];
+    uint8_t bt[78] = {0x11,0x80,0, 255,0,128,255, 0x21,0x11,0, 255,0};
+    assert(!ds4_packet(sony,0x11,bt,12));
+    assert(!ds4_packet(&pads[2],0x11,bt,sizeof(bt)));
+    ds4_input(sony,0,sony->device,kIOHIDReportTypeInput,0x11,bt,sizeof(bt));
+    snapshot(sony,NULL,NULL);
+    assert(oc_read(4,0,0)==1 && oc_read(4,1,0)==-1 && oc_read(4,3,0)==1);
+    assert(oc_read(4,4,0)==1 && oc_read(4,5,0)==0);
+    assert(oc_read(4,16,1) && oc_read(4,13,1) && oc_read(4,10,1));
+    assert(oc_read(4,5,1) && oc_read(4,8,1) && !oc_read(4,7,1));
+    // Release, with report ID supplied separately.
+    bt[3]=0; bt[4]=255; bt[7]=8; bt[8]=0;
+    assert(ds4_packet(sony,0x11,bt+1,77));
+    snapshot(sony,NULL,NULL);
+    assert(oc_read(4,0,0)==-1 && oc_read(4,1,0)==1 && !oc_read(4,16,1));
+    assert(!oc_read(4,5,1) && !oc_read(4,8,1));
+    assert(oc_read(3,1,0)==-0.875f);
+    // Standard report with and without report ID, including an X tap.
+    uint8_t simple[10] = {1,128,128,128,128,0x28};
+    assert(ds4_packet(sony,1,simple,sizeof(simple)));
+    simple[5]=8;
+    assert(ds4_packet(sony,1,simple+1,9));
+    snapshot(sony,NULL,NULL);
+    assert(oc_read(4,16,1));
+    snapshot(sony,NULL,NULL);
+    assert(!oc_read(4,16,1));
+    puts("Xbox Y and DualShock Bluetooth report tests passed");
     pads[2].device = NULL;
     pair_physical();
     assert(oc_read(3,0,0) == 0 && slots[4] == 1);

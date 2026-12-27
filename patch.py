@@ -119,7 +119,7 @@ def apply(app, restore, direct=False):
     if (dll.read_bytes() != patched or plugin.read_bytes() != payload
             or marker.read_text() != digest(payload)):
         raise ValueError('Installation verification failed. Run Restore.command before playing.')
-    version = 'v4 direct physical' if direct else 'v3 Steam virtual'
+    version = 'v5 direct physical' if direct else 'v3 Steam virtual'
     print(f'Verified native {version} patch in {app}')
 
 
