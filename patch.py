@@ -119,7 +119,7 @@ def apply(app, restore, direct=False):
     if (dll.read_bytes() != patched or plugin.read_bytes() != payload
             or marker.read_text() != digest(payload)):
         raise ValueError('Installation verification failed. Run Restore.command before playing.')
-    version = 'v5 direct physical' if direct else 'v3 Steam virtual'
+    version = 'v6 direct physical' if direct else 'v3 Steam virtual'
     print(f'Verified native {version} patch in {app}')
 
 
@@ -151,7 +151,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['build', 'install', 'restore', 'status', 'launch'])
     parser.add_argument('--app', type=Path, default=APP)
-    parser.add_argument('--direct', action='store_true', help='Use physical Xbox 360 and DualShock 4 devices.')
+    parser.add_argument('--direct', action='store_true', help='Read supported physical USB and Bluetooth controllers.')
     args = parser.parse_args()
     app = args.app.expanduser().resolve()
     try:

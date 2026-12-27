@@ -12,6 +12,68 @@ static float poll_test(Pad *pad, int index) {
     return values[pad - pads];
 }
 
+static void test_four_physical(void) {
+    // IDs 1-4 are Steam's virtual duplicates, 5-8 are Unity's physical pads.
+    memset(pads, 0, sizeof(pads));
+    memset(assigned, 0, sizeof(assigned));
+    memset(slots, 0, sizeof(slots));
+    const enum Model models[] = {NONE, DS4, XBOX, TWO_IN_ONE, PS3};
+    for (int i=1; i<=4; ++i) {
+        char label[] = "Microsoft GamePad-0";
+        label[18] += i;
+        assert(!oc_direct(i, label));
+        pads[i].model = models[i];
+        pads[i].device = (IOHIDDeviceRef)&pads[i];
+        pads[i].axes[0] = (IOHIDElementRef)&pads[i];
+        pads[i].stick[0] = i / 4.0f;
+        pads[i].have_snapshot = 1;
+    }
+    assert(physical_model(0x54c,0x268) == PS3);
+    assert(physical_model(0xe8f,3) == TWO_IN_ONE);
+    assert(physical_model(0x54c,0x5c4) == DS4);
+    assert(physical_model(0x45e,0x28e) == XBOX);
+    assert(!physical_model(0xe8f,0x1234));
+    assert(oc_direct(5, "Sony PLAYSTATION(R)3 Controller"));
+    assert(oc_direct(6, "MY-POWER CO.,LTD. 2In1 USB Joystick"));
+    assert(oc_direct(7, "�Microsoft Corporation Controller"));
+    assert(oc_direct(8, " DUALSHOCK 4 Wireless Controller"));
+    for (int i=1; i<=4; ++i) {
+        assert(slots[i]==0 && slots[9-i]==i);
+        assert(oc_read(9-i,0,0)==i/4.0f);
+    }
+
+    Pad *ps = &pads[4];
+    uint8_t usb[49] = {1,0,0x18,0x44,0,0,255,0,128,255};
+    usb[18] = 128;
+    assert(!ps3_packet(ps,1,usb,8));
+    assert(!ps3_packet(ps,2,usb,49));
+    sony_input(ps,0,ps->device,kIOHIDReportTypeInput,1,usb,sizeof(usb));
+    snapshot(ps,NULL,NULL);
+    assert(oc_read(5,0,0)==1 && oc_read(5,1,0)==-1 && oc_read(5,3,0)==1);
+    assert(oc_read(5,16,1) && oc_read(5,13,1) && oc_read(5,5,1) && oc_read(5,9,1));
+    assert(!oc_read(5,17,1) && oc_read(5,4,0)>0.5f && oc_read(5,4,0)<0.51f);
+    usb[2]=usb[3]=0;
+    assert(ps3_packet(ps,1,usb+1,48));
+    snapshot(ps,NULL,NULL);
+    assert(!oc_read(5,16,1) && !oc_read(5,9,1));
+
+    assert(physical_button(TWO_IN_ONE,3)==16 && physical_button(TWO_IN_ONE,2)==17);
+    assert(physical_button(TWO_IN_ONE,4)==18 && physical_button(TWO_IN_ONE,1)==19);
+    assert(physical_button(TWO_IN_ONE,10)==9 && physical_button(TWO_IN_ONE,9)==10);
+    Pad *twin = &pads[3];
+    twin->buttons[16] = (IOHIDElementRef)twin;
+    pressed[3]=1;
+    values[3]=-1;
+    snapshot(twin,poll_test,poll_button_test);
+    assert(oc_read(6,16,1) && !oc_read(5,16,1));
+    assert(oc_read(6,0,0)==-1 && oc_read(5,0,0)==1);
+    assert(oc_read(7,0,0)==0.5f && oc_read(8,0,0)==0.25f);
+    twin->device=NULL;
+    pair_physical();
+    assert(slots[6]==0 && slots[5]==4 && slots[7]==2 && slots[8]==1);
+    puts("Four physical controllers, duplicate rejection and hotplug passed");
+}
+
 int main(void) {
     const int report[] = {12,13,14,15,9,10,7,8,5,6,11,1,2,3,4};
     for (int i = 0; i < 15; i++) assert(button_index(report[i]) == 5+i);
@@ -99,7 +161,7 @@ int main(void) {
     uint8_t bt[78] = {0x11,0x80,0, 255,0,128,255, 0x21,0x11,0, 255,0};
     assert(!ds4_packet(sony,0x11,bt,12));
     assert(!ds4_packet(&pads[2],0x11,bt,sizeof(bt)));
-    ds4_input(sony,0,sony->device,kIOHIDReportTypeInput,0x11,bt,sizeof(bt));
+    sony_input(sony,0,sony->device,kIOHIDReportTypeInput,0x11,bt,sizeof(bt));
     snapshot(sony,NULL,NULL);
     assert(oc_read(4,0,0)==1 && oc_read(4,1,0)==-1 && oc_read(4,3,0)==1);
     assert(oc_read(4,4,0)==1 && oc_read(4,5,0)==0);
@@ -125,5 +187,6 @@ int main(void) {
     pads[2].device = NULL;
     pair_physical();
     assert(oc_read(3,0,0) == 0 && slots[4] == 1);
+    test_four_physical();
     puts("Native routing tests passed");
 }

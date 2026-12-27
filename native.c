@@ -10,7 +10,16 @@
 enum { SLOTS = 4, UNITY_IDS = 11, AXES = 6, BUTTONS = 20 };
 #define UNAVAILABLE (-2.0f)
 
-enum Model { NONE, XBOX, DS4 };
+enum Model { NONE, XBOX, DS4, PS3, TWO_IN_ONE };
+static const char *model_names[] = {"none", "Xbox360", "DS4", "PS3", "2In1"};
+
+static enum Model physical_model(int vid, int pid) {
+    if (vid == 0x045e && pid == 0x028e) return XBOX;
+    if (vid == 0x054c && pid == 0x05c4) return DS4;
+    if (vid == 0x054c && pid == 0x0268) return PS3;
+    if (vid == 0x0e8f && pid == 0x0003) return TWO_IN_ONE;
+    return NONE;
+}
 static int direct;
 static enum Model assigned[UNITY_IDS + 1];
 
@@ -56,6 +65,12 @@ static int physical_button(enum Model model, int usage) {
     // Square, cross, circle, triangle, shoulders, triggers, share/options,
     // stick clicks, PS. The analog triggers have dedicated axes.
     static const int sony[] = {-1,18,16,17,19,13,14,-1,-1,10,9,11,12,15};
+    // PS3 digital flags in report order, including D-pad, select and start.
+    static const int ps3[] = {-1,10,11,12,9,5,8,6,7,-1,-1,13,14,19,17,16,18,15};
+    if (model == PS3) return usage > 0 && usage <= 17 ? ps3[usage] : -1;
+    // The local Piranha xtreme mapping uses b2/b1/b3/b0 for A/B/X/Y.
+    static const int twin[] = {-1,19,17,16,18,-1,-1,13,14,10,9,11,12};
+    if (model == TWO_IN_ONE) return usage > 0 && usage <= 12 ? twin[usage] : -1;
     if (model != DS4) return button_index(usage);
     return usage > 0 && usage <= 13 ? sony[usage] : -1;
 }
@@ -121,11 +136,38 @@ static int ds4_packet(Pad *pad, uint32_t id, const uint8_t *data, size_t size) {
     return 1;
 }
 
-static void ds4_input(void *ctx, IOReturn status, void *sender, IOHIDReportType type,
+// USB DualShock 3 input report 1. Offsets include the report ID in the
+// 49-byte format. Some HID callbacks carry that byte separately.
+static int ps3_packet(Pad *pad, uint32_t id, const uint8_t *data, size_t size) {
+    if (!data || pad->model != PS3 || (id && id != 1)) return 0;
+    if (size == 49 || size == 64) {
+        if (data[0] != 1) return 0;
+        ++data;
+    } else if (id != 1 || (size != 48 && size != 63)) return 0;
+    if (data[0] == 0xff) return 0;
+    if (!pad->report_id) {
+        pad->pending = 0;
+        fprintf(stderr, "[OC2Native] PS3 raw report=0x1 length=%zu\n", size);
+    }
+    pad->report_id = 1;
+    pad->packets++;
+    unsigned bits = data[1] | ((unsigned)data[2] << 8) | ((unsigned)data[3] << 16);
+    for (int usage=1; usage<=17; ++usage) {
+        int i = physical_button(PS3, usage);
+        if (i >= 0) button_event(pad, i, !!(bits & (1u << (usage-1))));
+    }
+    for (int i=0; i<4; ++i) pad->axis[i] = normalized(data[5+i], 0, 255, 0);
+    for (int i=0; i<2; ++i)
+        pad->axis[4+i] = data[17+i] ? data[17+i] / 255.0f : !!(bits & (1u << (8+i)));
+    return 1;
+}
+
+static void sony_input(void *ctx, IOReturn status, void *sender, IOHIDReportType type,
                       uint32_t id, uint8_t *data, CFIndex length) {
     Pad *pad = ctx;
-    if (!status && type == kIOHIDReportTypeInput && sender == pad->device && length > 0)
-        ds4_packet(pad, id, data, (size_t)length);
+    if (status || type != kIOHIDReportTypeInput || sender != pad->device || length <= 0) return;
+    if (pad->model == PS3) ps3_packet(pad, id, data, (size_t)length);
+    else ds4_packet(pad, id, data, (size_t)length);
 }
 
 static void sample(Pad *pad, IOHIDValueRef value) {
@@ -220,8 +262,8 @@ static void connected(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef d
         int vid = number_property(device, CFSTR(kIOHIDVendorIDKey));
         int pid = number_property(device, CFSTR(kIOHIDProductIDKey));
         if (CFEqual(transport, CFSTR("Virtual"))) return;
-        if (vid == 0x054c && pid == 0x05c4) model = DS4;
-        else if (vid != 0x045e || pid != 0x028e) return;
+        model = physical_model(vid, pid);
+        if (!model) return;
         for (int i=1; i<=SLOTS; ++i) {
             if (pads[i].device == device) return;
             if (!slot && !pads[i].device) slot = i;
@@ -240,30 +282,49 @@ static void connected(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef d
     // Xbox 360 Mac profile: X/Y, Rx/Ry, Z/Rz (two independent triggers).
     static const int xbox[] = {0x30, 0x31, 0x33, 0x34, 0x32, 0x35};
     static const int sony[] = {0x30, 0x31, 0x32, 0x35, 0x33, 0x34};
-    const int *usage = model == DS4 ? sony : xbox;
+    static const int ps3[] = {0x30, 0x31, 0x32, 0x35, -1, -1};
+    static const int twin[] = {0x30, 0x31, 0x35, 0x32, -1, -1};
+    const int *usage = model == DS4 ? sony : model == PS3 ? ps3 :
+                       model == TWO_IN_ONE ? twin : xbox;
     for (CFIndex j = 0; j < CFArrayGetCount(pad->elements); ++j) {
         IOHIDElementRef e = (IOHIDElementRef)CFArrayGetValueAtIndex(pad->elements, j);
         if (IOHIDElementGetType(e) > kIOHIDElementTypeInput_ScanCodes) continue;
         int page = IOHIDElementGetUsagePage(e), id = IOHIDElementGetUsage(e);
         if (page == kHIDPage_GenericDesktop) {
-            if (model == DS4 && id == 0x39) {
+            if ((model == DS4 || model == TWO_IN_ONE) && id == 0x39) {
                 pad->hat = e;
                 for (int i=5; i<=8; ++i) pad->buttons[i] = e;
             }
             for (int i = 0; i < AXES; ++i)
                 if (id == usage[i]) pad->axes[i] = e;
+        } else if (page == kHIDPage_Button && model == TWO_IN_ONE && (id == 5 || id == 6)) {
+            pad->axes[id-1] = e;
         } else if (page == kHIDPage_Button && physical_button(model, id) >= 0) {
             pad->buttons[physical_button(model, id)] = e;
         } else continue;
         IOHIDValueRef initial = NULL;
         if (!IOHIDDeviceGetValue(device, e, &initial) && initial) sample(pad, initial);
     }
-    if (model == DS4)
+    if (model == DS4 || model == PS3)
         IOHIDDeviceRegisterInputReportCallback(device, pad->report, sizeof(pad->report),
-                                               ds4_input, pad);
+                                               sony_input, pad);
     if (direct) pair_physical();
     fprintf(stderr, "[OC2Native] %s X=%d Y=%d A=%d\n", name,
             !!pad->axes[0], !!pad->axes[1], !!pad->buttons[16]);
+}
+
+static CFDictionaryRef device_match(int device_usage, int physical) {
+    int desktop = kHIDPage_GenericDesktop;
+    CFNumberRef usage = CFNumberCreate(NULL, kCFNumberIntType, &device_usage);
+    CFNumberRef page = CFNumberCreate(NULL, kCFNumberIntType, &desktop);
+    const void *keys[] = {CFSTR(kIOHIDTransportKey), CFSTR(kIOHIDDeviceUsageKey),
+                          CFSTR(kIOHIDDeviceUsagePageKey)};
+    const void *values[] = {CFSTR("Virtual"), usage, page};
+    CFDictionaryRef match = CFDictionaryCreate(NULL, keys + physical, values + physical,
+        3 - physical, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFRelease(usage);
+    CFRelease(page);
+    return match;
 }
 
 static void start(void) {
@@ -271,21 +332,21 @@ static void start(void) {
     if (attempted) return;
     attempted = 1;
     fprintf(stderr, "[OC2Native] %s stick and button snapshots enabled\n",
-            direct ? "v5 physical" : "v3");
+            direct ? "v6 physical" : "v3");
     manager = IOHIDManagerCreate(NULL, 0);
     if (!manager) return;
-    int gamepad = kHIDUsage_GD_GamePad, desktop = kHIDPage_GenericDesktop;
-    CFNumberRef usage = CFNumberCreate(NULL, kCFNumberIntType, &gamepad);
-    CFNumberRef page = CFNumberCreate(NULL, kCFNumberIntType, &desktop);
-    const void *keys[] = {CFSTR(kIOHIDTransportKey), CFSTR(kIOHIDDeviceUsageKey),
-                          CFSTR(kIOHIDDeviceUsagePageKey)};
-    const void *values[] = {CFSTR("Virtual"), usage, page};
-    CFDictionaryRef match = CFDictionaryCreate(NULL, keys + direct, values + direct, 3 - direct,
-        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    IOHIDManagerSetDeviceMatching(manager, match);
-    CFRelease(match);
-    CFRelease(usage);
-    CFRelease(page);
+    CFDictionaryRef gamepad = device_match(kHIDUsage_GD_GamePad, direct);
+    if (direct) {
+        CFDictionaryRef joystick = device_match(kHIDUsage_GD_Joystick, 1);
+        const void *matches[] = {gamepad, joystick};
+        CFArrayRef filters = CFArrayCreate(NULL, matches, 2, &kCFTypeArrayCallBacks);
+        IOHIDManagerSetDeviceMatchingMultiple(manager, filters);
+        CFRelease(filters);
+        CFRelease(joystick);
+    } else {
+        IOHIDManagerSetDeviceMatching(manager, gamepad);
+    }
+    CFRelease(gamepad);
     IOHIDManagerRegisterDeviceMatchingCallback(manager, connected, NULL);
     IOHIDManagerRegisterDeviceRemovalCallback(manager, removed, NULL);
     IOHIDManagerRegisterInputValueCallback(manager, changed, NULL);
@@ -319,10 +380,13 @@ int oc_direct(int id, const char *name) {
     assigned[id] = NONE;
     if (name && strstr(name, "Microsoft Corporation Controller")) assigned[id] = XBOX;
     if (name && strstr(name, "DUALSHOCK 4 Wireless Controller")) assigned[id] = DS4;
+    if (name && strstr(name, "PLAYSTATION(R)3 Controller")) assigned[id] = PS3;
+    if (name && (strstr(name, "2In1 USB Joystick") || strstr(name, "Piranha xtreme")))
+        assigned[id] = TWO_IN_ONE;
     if (assigned[id]) {
         start();
         fprintf(stderr, "[OC2Native] direct Unity %d model %s\n", id,
-                assigned[id] == XBOX ? "Xbox360" : "DS4");
+                model_names[assigned[id]]);
     }
     pair_physical();
     return assigned[id] != NONE;
