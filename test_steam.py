@@ -52,6 +52,20 @@ class TestSteam(unittest.TestCase):
             game.launch(self.app)
         self.verify_installed()
 
+    def test_direct_and_virtual_switch_and_restore(self):
+        game.apply(self.app, False)
+        self.verify_installed()
+        with patch('subprocess.run') as run:
+            game.launch(self.app, direct=True)
+            run.assert_called_once_with(['/usr/bin/open', 'steam://rungameid/728880'], check=True)
+        self.assertEqual(game.mode(self.app, self.dll.read_bytes()), 'direct')
+        game.apply(self.app, False)
+        self.verify_installed()
+        game.apply(self.app, False, direct=True)
+        game.apply(self.app, True)
+        self.assertEqual(self.dll.read_bytes(), self.original)
+        self.assertFalse(self.dll.with_name(game.PLUGIN).exists())
+
     def test_running_game_untouched(self):
         game.closed.side_effect = ValueError('running')
         with self.assertRaises(ValueError):

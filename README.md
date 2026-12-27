@@ -1,10 +1,26 @@
 # Overcooked! 2 native input experiment
 
 Standalone macOS patch for a single verified Steam x86_64 build. Requires
-Python 3.9+, Apple command line tools, Steam Input and the original game
+Python 3.9+, Apple command line tools, Steam and the original game
 or its original Assembly-CSharp.dll.bak. The old patcher is independent.
 
-## Install and launch through Steam
+## Direct physical mode (v4)
+
+Connect the controllers before launch, close the game and run `Direct.command`.
+This installs the physical reader and launches through Steam. It stays installed.
+The supported devices are the USB Xbox 360 controller (045e:028e) and Bluetooth
+DualShock 4 (054c:05c4) with the names observed on this Mac. The reader filters
+out virtual pads and translates physical controls to the Xbox 360 Mac profile.
+Steam Input remapping does not apply to direct mode.
+
+Check ~/Library/Logs/Unity/Player.log for `v4 physical`, `HID open 0x0`,
+the two model names and nonzero physical slot assignments. A persistent slot 0
+means no physical device was paired. If Steam is holding a device, try disabling
+Steam Input just for Overcooked! 2 and relaunching with the controllers connected.
+Re-enable it when returning to the virtual mode. No Steam settings are changed
+by the scripts. Use `Launch.command` to return to v3 or `Restore.command` for stock.
+
+## Steam virtual mode (v3)
 
 Close the game, enable Steam Input for Overcooked! 2 and double-click
 `Launch.command` once. It installs the native patch and starts the game
@@ -51,8 +67,8 @@ Restore before moving the game or changing versions.
 
 ## How it works
 
-The patch adds a managed bridge and hooks four InControl methods and observes chef movement.
-DetectJoystickDevice accepts Microsoft GamePad-1 through -4 and records
+Both modes add a managed bridge and hook four InControl methods and observe chef movement.
+In virtual mode DetectJoystickDevice accepts Microsoft GamePad-1 through -4 and records
 the actual Steam suffix for each Unity ID. Physical joystick duplicates
 are skipped. Unity's keyboard path is separate. UnityAnalogSource.GetValue
 and UnityButtonSource.GetState ask a native x86_64 plugin for the matching
@@ -84,7 +100,7 @@ rates. A held input at both stages points to later movement or physics logic.
 
 Quit the game and run `Launch.command` again after updating the patcher.
 Steam Play keeps using the previously installed build. Check for
-`Verified native v3 stick and button patch` in Terminal and
+`Verified native v3 Steam virtual patch` in Terminal and
 `[OC2Native] v3 stick and button snapshots enabled` in Unity's Player.log.
 The reader polls button states once per update and also retains a press that
 begins and ends between updates for a single tick. The per-pad summaries

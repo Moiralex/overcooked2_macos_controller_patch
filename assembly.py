@@ -36,7 +36,7 @@ def add(heap, data):
     return offset
 
 
-def bridge(streams, library, refresh):
+def bridge(streams, library, refresh, direct):
     tables, strings, _, _, blobs = streams
     rows = table_rows(tables)
     # New static type appended after the final original type. Existing tokens
@@ -46,7 +46,7 @@ def bridge(streams, library, refresh):
     rows[26] = bytearray(pack('<I', add(strings, str(library).encode() + b'\0')))
     rows[28] = bytearray()
     calls = [
-        (17591, b'oc_bind\0', bytes.fromhex('05 00 02 08 08 0e')),
+        (17591, b'oc_direct\0' if direct else b'oc_bind\0', bytes.fromhex('05 00 02 08 08 0e')),
         (17592, b'oc_read\0', bytes.fromhex('06 00 03 0c 08 08 08')),
     ]
     if refresh:
@@ -86,7 +86,7 @@ def read_prefix(old, button):
     return head + bytes.fromhex('25 22 000000c0 2e') + bytes([len(result)]) + result + b'\x26'
 
 
-def patch(original, library, refresh=True):
+def patch(original, library, refresh=True, direct=False):
     if hashlib.sha256(original).hexdigest() != BASE:
         raise ValueError('Need an original, supported macOS Assembly-CSharp.dll')
     data = bytearray(original)
@@ -106,10 +106,15 @@ def patch(original, library, refresh=True):
             raise ValueError('Unexpected profile label')
         heap[pos:pos+size+1] = bytes([len(label)+1]) + label + bytes(size-len(label))
 
-    rows = bridge(streams, library, refresh)
+    rows = bridge(streams, library, refresh, direct)
     section = bytearray()
     # DetectJoystickDevice(this, id, name): skip duplicate physical devices.
     bind = bytes.fromhex('03 04 28') + pack('<I', 0x06000000+17591) + bytes.fromhex('2d 01 2a')
+    if direct:
+        # oc_direct has already matched the physical name and retained the
+        # real Unity ID. Select the Xbox layout for the translated controls.
+        # ldstr "Microsoft GamePad-1"; starg.s unityJoystickName
+        bind += bytes.fromhex('72 8c550170 10 02')
     hook(original, rows, section, 4020, lambda old: bind)
     hook(original, rows, section, 3819, lambda old: read_prefix(old, False))
     hook(original, rows, section, 3826, lambda old: read_prefix(old, True))

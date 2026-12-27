@@ -43,6 +43,8 @@ def mode(app, data):
             return 'native'
         if data == assembly.patch(original, plugin, refresh=False):
             return 'native-v1'
+        if data == assembly.patch(original, plugin, direct=True):
+            return 'direct'
     raise ValueError('Unknown or updated DLL. Refusing to overwrite it.')
 
 
@@ -73,7 +75,7 @@ def compile_plugin(path):
                     str(ROOT / 'native.c'), '-o', str(path)], check=True)
 
 
-def apply(app, restore):
+def apply(app, restore, direct=False):
     dll = app / DLL
     if dll.is_symlink() or not dll.resolve().is_relative_to(app.resolve()):
         raise ValueError('Expected a regular DLL inside the game bundle.')
@@ -102,7 +104,7 @@ def apply(app, restore):
     backup = dll.with_suffix('.dll.bak')
     if backup.exists() and digest(backup.read_bytes()) != assembly.BASE:
         raise ValueError('Backup is not the original. Refusing to replace it.')
-    patched = assembly.patch(original, plugin)
+    patched = assembly.patch(original, plugin, direct=direct)
     with tempfile.TemporaryDirectory() as tmp:
         binary = Path(tmp) / PLUGIN
         compile_plugin(binary)
@@ -117,10 +119,11 @@ def apply(app, restore):
     if (dll.read_bytes() != patched or plugin.read_bytes() != payload
             or marker.read_text() != digest(payload)):
         raise ValueError('Installation verification failed. Run Restore.command before playing.')
-    print(f'Verified native v3 stick and button patch in {app}')
+    version = 'v4 direct physical' if direct else 'v3 Steam virtual'
+    print(f'Verified native {version} patch in {app}')
 
 
-def build(app):
+def build(app, direct=False):
     original = stock(app)
     BUILD.mkdir(exist_ok=True)
     target = BUILD / 'Overcooked2.app'
@@ -133,13 +136,13 @@ def build(app):
             replace(copy / DLL, original)
             replace((copy / DLL).with_suffix('.dll.bak'), original)
             copy.rename(target)
-    apply(target, False)
+    apply(target, False, direct)
 
 
-def launch(app):
+def launch(app, direct=False):
     if app != APP.resolve():
         raise ValueError('Steam launch requires the default Steam installation.')
-    apply(app, False)
+    apply(app, False, direct)
     print('Native patch installed. Use Restore.command to remove it.')
     subprocess.run(['/usr/bin/open', 'steam://rungameid/728880'], check=True)
 
@@ -148,17 +151,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['build', 'install', 'restore', 'status', 'launch'])
     parser.add_argument('--app', type=Path, default=APP)
+    parser.add_argument('--direct', action='store_true', help='Use physical Xbox 360 and DualShock 4 devices.')
     args = parser.parse_args()
     app = args.app.expanduser().resolve()
     try:
         if args.action == 'launch':
-            launch(app)
+            launch(app, args.direct)
         elif args.action == 'status':
             print(f'{app}: {mode(app, (app / DLL).read_bytes())}')
         elif args.action == 'build':
-            build(app)
+            build(app, args.direct)
         else:
-            apply(app, args.action == 'restore')
+            apply(app, args.action == 'restore', args.direct)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
 

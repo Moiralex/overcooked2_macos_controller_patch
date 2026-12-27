@@ -33,17 +33,19 @@ int main(int argc, char **argv) {
     for (int i=0;i<5;i++) {
         P method=mono_get_method(image,0x6000000+ids[i],NULL);
         assert(method && mono_method_get_header(method));
-        if (i>=3) assert(mono_compile_method(method));
+        if (i>=2) assert(mono_compile_method(method));
         fprintf(stderr,"Loaded %s\n",mono_method_get_name(method));
     }
     P bind = mono_class_get_method_from_name(klass,"oc_bind",2);
+    int direct = !bind;
+    if (direct) bind = mono_class_get_method_from_name(klass,"oc_direct",2);
     P read = mono_class_get_method_from_name(klass,"oc_read",3);
     assert(bind && read);
     int id=2, axis=0, button=0;
-    P args[]={&id,mono_string_new(domain,"Microsoft GamePad-1")},exc=NULL;
+    P args[]={&id,mono_string_new(domain,direct ? " DUALSHOCK 4 Wireless Controller" : "Microsoft GamePad-1")},exc=NULL;
     P result=mono_runtime_invoke(bind,NULL,args,&exc);
     assert(!exc && result && *(int*)mono_object_unbox(result)==1);
-    args[1]=mono_string_new(domain,"Wireless Controller");
+    args[1]=mono_string_new(domain,direct ? "Microsoft GamePad-1" : "Wireless Controller");
     result=mono_runtime_invoke(bind,NULL,args,&exc);
     assert(!exc && result && *(int*)mono_object_unbox(result)==0);
     id = 0;
