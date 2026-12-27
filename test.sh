@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+mkdir -p build
+clang -arch x86_64 -Wall -Werror -framework CoreFoundation -framework IOKit test_native.c -o build/test_native
+build/test_native
+clang -arch x86_64 -Wall -Werror -dynamiclib fixture.c -o build/fixture.dylib
+app="$PWD/build/Overcooked2.app"
+managed="$app/Contents/Resources/Data/Managed"
+python3 - "$managed/Assembly-CSharp.dll.bak" <<'PY'
+from pathlib import Path
+import assembly, sys
+source = Path(sys.argv[1]).read_bytes()
+Path('build/test.dll').write_bytes(assembly.patch(source, Path('build/fixture.dylib').resolve()))
+PY
+sh smoke.sh "$app"
+build/smoke "$app/Contents/Frameworks/Mono/MonoEmbedRuntime/osx/libmono.0.dylib" "$managed" "$PWD/build/test.dll" fixture
