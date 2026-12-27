@@ -1,0 +1,147 @@
+// macOS HID input for Steam's virtual Xbox pads. Called on Unity's main thread.
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/hid/IOHIDManager.h>
+#include <IOKit/hid/IOHIDUsageTables.h>
+#include <stdio.h>
+#include <string.h>
+
+enum { SLOTS = 4, UNITY_IDS = 11, AXES = 6, BUTTONS = 20 };
+#define UNAVAILABLE (-2.0f)
+
+typedef struct {
+    IOHIDDeviceRef device;
+    IOHIDElementRef axes[AXES], buttons[BUTTONS];
+    float axis[AXES], button[BUTTONS];
+    CFArrayRef elements;
+} Pad;
+static Pad pads[SLOTS + 1];
+static int slots[UNITY_IDS + 1];
+static IOHIDManagerRef manager;
+
+static int slot_number(const char *name) {
+    if (!name) return 0;
+    for (int i = 1; i <= SLOTS; ++i) {
+        char expected[] = "GamePad-0";
+        expected[8] += i;
+        if (!strcmp(name, expected)) return i;
+    }
+    return 0;
+}
+
+static float normalized(long value, long low, long high, int trigger) {
+    if (high <= low) return UNAVAILABLE;
+    if (value < low) value = low;
+    if (value > high) value = high;
+    double fraction = ((double)value - low) / ((double)high - low);
+    return trigger ? fraction : 2 * fraction - 1;
+}
+
+static void sample(Pad *pad, IOHIDValueRef value) {
+    IOHIDElementRef element = IOHIDValueGetElement(value);
+    long v = IOHIDValueGetIntegerValue(value);
+    for (int i = 0; i < AXES; ++i) {
+        if (pad->axes[i] == element) {
+            pad->axis[i] = normalized(v, IOHIDElementGetLogicalMin(element),
+                                      IOHIDElementGetLogicalMax(element), i >= 4);
+            return;
+        }
+    }
+    for (int i = 0; i < BUTTONS; ++i)
+        if (pad->buttons[i] == element) pad->button[i] = v != 0;
+}
+
+static void changed(void *ctx, IOReturn status, void *sender, IOHIDValueRef value) {
+    if (status || !value) return;
+    IOHIDDeviceRef device = IOHIDElementGetDevice(IOHIDValueGetElement(value));
+    for (int i = 1; i <= SLOTS; ++i)
+        if (pads[i].device == device) sample(&pads[i], value);
+}
+
+static void clear_pad(Pad *pad) {
+    if (pad->elements) CFRelease(pad->elements);
+    if (pad->device) CFRelease(pad->device);
+    memset(pad, 0, sizeof(*pad));
+}
+
+static void removed(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef device) {
+    for (int i = 1; i <= SLOTS; ++i)
+        if (pads[i].device == device) clear_pad(&pads[i]);
+}
+
+static void connected(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef device) {
+    if (status) return;
+    char name[64];
+    CFStringRef product = IOHIDDeviceGetProperty(device, CFSTR(kIOHIDProductKey));
+    CFTypeRef transport = IOHIDDeviceGetProperty(device, CFSTR(kIOHIDTransportKey));
+    if (!transport || !CFEqual(transport, CFSTR("Virtual")) || !product ||
+        CFGetTypeID(product) != CFStringGetTypeID() ||
+        !CFStringGetCString(product, name, sizeof(name), kCFStringEncodingUTF8)) return;
+    int slot = slot_number(name);
+    if (!slot) return;
+    Pad *pad = &pads[slot];
+    if (pad->device == device) return;
+    clear_pad(pad);
+    pad->device = (IOHIDDeviceRef)CFRetain(device);
+    pad->elements = IOHIDDeviceCopyMatchingElements(device, NULL, 0);
+    if (!pad->elements) { clear_pad(pad); return; }
+    // Xbox 360 Mac profile: X/Y, Rx/Ry, Z/Rz (two independent triggers).
+    const int usage[AXES] = {0x30, 0x31, 0x33, 0x34, 0x32, 0x35};
+    for (CFIndex j = 0; j < CFArrayGetCount(pad->elements); ++j) {
+        IOHIDElementRef e = (IOHIDElementRef)CFArrayGetValueAtIndex(pad->elements, j);
+        if (IOHIDElementGetType(e) > kIOHIDElementTypeInput_ScanCodes) continue;
+        int page = IOHIDElementGetUsagePage(e), id = IOHIDElementGetUsage(e);
+        if (page == kHIDPage_GenericDesktop) {
+            for (int i = 0; i < AXES; ++i)
+                if (id == usage[i]) pad->axes[i] = e;
+        } else if (page == kHIDPage_Button && id >= 1 && id <= BUTTONS) {
+            pad->buttons[id - 1] = e;
+        } else continue;
+        IOHIDValueRef initial = NULL;
+        if (!IOHIDDeviceGetValue(device, e, &initial) && initial) sample(pad, initial);
+    }
+    fprintf(stderr, "[OC2Native] %s X=%d Y=%d A=%d\n", name,
+            !!pad->axes[0], !!pad->axes[1], !!pad->buttons[16]);
+}
+
+static void start(void) {
+    static int attempted;
+    if (attempted) return;
+    attempted = 1;
+    manager = IOHIDManagerCreate(NULL, 0);
+    if (!manager) return;
+    const void *keys[] = {CFSTR(kIOHIDTransportKey)};
+    const void *values[] = {CFSTR("Virtual")};
+    CFDictionaryRef match = CFDictionaryCreate(NULL, keys, values, 1,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    IOHIDManagerSetDeviceMatching(manager, match);
+    CFRelease(match);
+    IOHIDManagerRegisterDeviceMatchingCallback(manager, connected, NULL);
+    IOHIDManagerRegisterDeviceRemovalCallback(manager, removed, NULL);
+    IOHIDManagerRegisterInputValueCallback(manager, changed, NULL);
+    IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), kCFRunLoopCommonModes);
+    IOReturn result = IOHIDManagerOpen(manager, 0);
+    fprintf(stderr, "[OC2Native] HID open 0x%x\n", result);
+    if (result != kIOReturnSuccess) {
+        IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), kCFRunLoopCommonModes);
+        CFRelease(manager);
+        manager = NULL;
+    }
+}
+
+// Bind a Unity joystick ID to the Steam product suffix, never enumeration order.
+int oc_bind(int id, const char *name) {
+    if (id < 1 || id > UNITY_IDS) return 0;
+    int slot = name && !strncmp(name, "Microsoft ", 10) ? slot_number(name + 10) : 0;
+    slots[id] = slot;
+    if (slot) start();
+    return slot != 0;
+}
+
+float oc_read(int id, int index, int button) {
+    if (id < 1 || id > UNITY_IDS || !slots[id] || index < 0) return UNAVAILABLE;
+    Pad *pad = &pads[slots[id]];
+    if (!pad->device) return UNAVAILABLE;
+    if (button)
+        return index < BUTTONS && pad->buttons[index] ? pad->button[index] : UNAVAILABLE;
+    return index < AXES && pad->axes[index] ? pad->axis[index] : UNAVAILABLE;
+}
