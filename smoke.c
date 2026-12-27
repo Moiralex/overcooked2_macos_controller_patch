@@ -1,6 +1,7 @@
 // Exercise the modified metadata and both P/Invoke methods with the game's Mono.
 #include <dlfcn.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 #include <assert.h>
 
@@ -52,6 +53,27 @@ int main(int argc, char **argv) {
         LOAD(P, mono_object_new, (P, P));
         LOAD(P, mono_class_get_field_from_name, (P, const char *));
         LOAD(void, mono_field_set_value, (P, P, P));
+        LOAD(P, mono_field_get_value_object, (P,P,P));
+        LOAD(P, mono_class_get_parent, (P));
+        LOAD(char *, mono_string_to_utf8, (P));
+        LOAD(P, mono_array_addr_with_size, (P,int,unsigned));
+        P ctor = mono_get_method(image,0x6000000+3956,NULL);
+        P profileClass = mono_method_get_class(ctor);
+        P profile = mono_object_new(domain,profileClass);
+        mono_runtime_invoke(ctor,profile,NULL,&exc);
+        assert(!exc);
+        P labels = NULL;
+        for (P c=profileClass; c && !labels; c=mono_class_get_parent(c))
+            labels = mono_class_get_field_from_name(c,"JoystickNames");
+        assert(labels);
+        P list = mono_field_get_value_object(domain,labels,profile);
+        for (int i=1;i<=4;++i) {
+            char expected[]="Microsoft GamePad-0";
+            expected[18] += i;
+            P label = *(P*)mono_array_addr_with_size(list,sizeof(P),i);
+            assert(!strcmp(expected,mono_string_to_utf8(label)));
+        }
+        puts("Xbox profile contains all four Steam names");
         P detect = mono_get_method(image,0x6000000+4020,NULL);
         P manager = mono_object_new(domain,mono_method_get_class(detect));
         id = 2;

@@ -1,5 +1,58 @@
 # Overcooked! 2 native input experiment
 
-Standalone macOS patch for the Steam x86_64 build. Build from the original DLL.
-Keep all game files and generated binaries out of Git. The previous patcher and
-diagnostic logger are independent and are not prerequisites.
+Standalone macOS patch for a single verified Steam x86_64 build. Requires
+Python 3.9+, Apple command line tools, Steam Input and the original game
+or its original Assembly-CSharp.dll.bak. The old patcher is independent.
+
+## Restore the original Steam game
+
+Quit Overcooked. Double-click `Restore.command` or run `python3 patch.py restore`.
+This targets the Steam installation and verifies the stock DLL against the
+original SHA-256 in assembly.py. It removes the native plugin installed by this
+tool and retains the original backup. The original game may list Steam pads
+as unknown again. The test copy under build/ is separate.
+
+## Try it without changing Steam files
+
+1. Run `python3 patch.py build` from this folder. This creates a separate
+   app using macOS copy-on-write cloning on APFS. Keep the copy in place
+   because its DLL references an absolute library path.
+2. Run `sh test.sh` for native routing tests and the bundled Mono integration
+   tests. Simulated readings do not verify real HID access.
+3. With Steam running and the original game closed, double-click
+   `Launch.command`. Leave Terminal open. Check build/Player.log and
+   build/launch.log for startup errors and lines containing [OC2Native].
+   A normal Steam Play launch targets the installed game instead. Steam
+   may apply different controller settings to a separately launched copy.
+4. Verify that each expected GamePad has an X and Y axis and its own Unity
+   assignment. Test one pad first, then two, holding one stick steady while
+   the other pad stays idle. Repeat with the controllers reversed.
+
+The test copy shares game preferences and saves with the installed game.
+To revert the test copy itself, run
+`python3 patch.py restore --app build/Overcooked2.app`.
+
+## Optional Steam installation
+
+With the game closed, `python3 patch.py install` builds directly from the
+verified stock DLL and installs the native plugin. Use `python3 patch.py status`
+to check the installed mode. The restore command always returns to stock.
+Use `--app /path/to/Overcooked2.app` for a non-default Steam library.
+Restore before moving the game or changing versions.
+
+## How it works
+
+The patch adds a managed bridge and redirects three InControl methods.
+DetectJoystickDevice accepts Microsoft GamePad-1 through -4 and records
+the actual Steam suffix for each Unity ID. Physical joystick duplicates
+are skipped. Unity's keyboard path is separate. UnityAnalogSource.GetValue
+and UnityButtonSource.GetState ask a native x86_64 plugin for the matching
+input. It listens for virtual HID gamepads on the main run loop and caches
+each device independently. Missing devices or unsupported controls use
+the original Unity read. An HID open error means native polling is unavailable.
+The Steam Xbox HID descriptor on this Mac defines the button translation.
+Other layouts and hot-plug behavior still need live testing.
+
+Only the original build fingerprint is accepted as patch input. Binary offsets
+and metadata tokens are specific to it. Do not change the hash to force another
+build. Generated libraries, managed assemblies and game assets stay out of Git.
