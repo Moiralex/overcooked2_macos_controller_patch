@@ -126,3 +126,27 @@ Steam Play keeps using the previously installed build. Check for
 The reader polls button states once per update and also retains a press that
 begins and ends between updates for a single tick. The per-pad summaries
 include press counts, short taps and button corrections from polling.
+
+## Next session — four-player test
+
+The Xbox 360 and DualShock 4 worked together in live gameplay on v5
+(`96c5474`). The v6 four-controller simulation passed. The PS3 and 2In1
+USB mappings still need a live test.
+
+1. Connect all four pads, quit Overcooked and run `./Direct.command`.
+   Confirm Terminal says `Verified native v6 direct physical patch`.
+2. Join one pad at a time using the buttons above. Check that each controls
+   one chef. Test up and down, pickup, chop and dash individually.
+3. Move all four at once. If a chef stops unexpectedly, keep holding the
+   direction for five seconds. Note the controller and approximate time.
+4. Before relaunching, inspect `[OC2Native]` lines in
+   `~/Library/Logs/Unity/Player.log` for model names, four distinct slot
+   assignments, button presses and the movement counters described above.
+
+## Future work — reusable Mono patching
+
+After the four-player test, explore discovering InControl methods by type,
+name and signature instead of fixed offsets. Validate the original method
+bodies before modifying them and refuse ambiguous matches. Keep the HID
+reader independent of game-specific patches. Use this verified build as
+the first regression fixture, then test other Mono builds individually.
