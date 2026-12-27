@@ -4,23 +4,36 @@ Standalone macOS patch for a single verified Steam x86_64 build. Requires
 Python 3.9+, Apple command line tools, Steam and the original game
 or its original Assembly-CSharp.dll.bak. The old patcher is independent.
 
-## Direct physical mode (v5)
+## Direct physical mode (v6)
 
 Connect the controllers before launch, close the game and run `Direct.command`.
 This installs the physical reader and launches through Steam. It stays installed.
-The supported devices are the USB Xbox 360 controller (045e:028e) and Bluetooth
-DualShock 4 (054c:05c4) with the names observed on this Mac. The reader filters
+The patch supports up to four physical devices with these names and IDs.
+
+| Model | Connection | Vendor and product | In-game join |
+|---|---|---|---|
+| Xbox 360 | USB | 045e:028e | A |
+| DualShock 4 | Bluetooth | 054c:05c4 | Cross |
+| PLAYSTATION(R)3 Controller | USB | 054c:0268 | Cross |
+| 2In1 USB Joystick / Piranha xtreme | USB | 0e8f:0003 | Button 3 |
+
+The two USB joysticks use a different HID device class from the original pair.
+The PS3 parser uses the [SDL PS3 HID report layout](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_ps3.c).
+The 2In1 layout uses the Piranha mapping recorded by Steam on this Mac.
+Both new models have been tested with simulated inputs only.
+
+The reader filters
 out virtual pads and translates physical controls to the Xbox 360 Mac profile.
 Steam Input remapping does not apply to direct mode.
 
-Check ~/Library/Logs/Unity/Player.log for `v5 physical`, `HID open 0x0`,
-the two model names and nonzero physical slot assignments. A persistent slot 0
+Check ~/Library/Logs/Unity/Player.log for `v6 physical`, `HID open 0x0`,
+the connected model names and nonzero physical slot assignments. A persistent slot 0
 means no physical device was paired. If Steam is holding a device, try disabling
 Steam Input just for Overcooked! 2 and relaunching with the controllers connected.
 Re-enable it when returning to the virtual mode. No Steam settings are changed
 by the scripts. Use `Launch.command` to return to v3 or `Restore.command` for stock.
 
-To upgrade from v4, run `Direct.command` again with the game closed.
+To upgrade from v4 or v5, run `Direct.command` again with the game closed.
 The Xbox stick Y axes now use the sign expected by the Mac profile.
 For DualShock 4, look for `DS4 raw report=0x11` (enhanced Bluetooth) or
 `DS4 raw report=0x1` (standard) and a nonzero `rawPackets` count. The raw
