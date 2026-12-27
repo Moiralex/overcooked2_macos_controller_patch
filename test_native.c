@@ -2,6 +2,11 @@
 #include <assert.h>
 
 static float values[SLOTS + 1];
+static float pressed[SLOTS + 1];
+static float poll_button_test(Pad *pad, int index) {
+    assert(index == 16);
+    return pressed[pad - pads];
+}
 static float poll_test(Pad *pad, int index) {
     assert(index == 0);
     return values[pad - pads];
@@ -40,18 +45,33 @@ int main(void) {
     for (int frame = 0; frame < 600; frame++) {
         if (frame == 300) pads[1].axis[0] = 0;
         for (int i = 1; i <= 2; ++i) {
-            snapshot(&pads[i], poll_test);
+            snapshot(&pads[i], poll_test, poll_button_test);
             assert(oc_read(6-i, 0, 0) == 1);
             assert(oc_read(6-i, 0, 0) == 1);
         }
     }
     assert(pads[1].corrections == 2);
     values[1] = UNAVAILABLE;
-    snapshot(&pads[1], poll_test);
+    snapshot(&pads[1], poll_test, poll_button_test);
     assert(oc_read(5, 0, 0) == 1 && pads[1].failures == 1);
     values[1] = 0;
-    snapshot(&pads[1], poll_test);
+    snapshot(&pads[1], poll_test, poll_button_test);
     assert(oc_read(5, 0, 0) == 0 && oc_read(4, 0, 0) == 1);
+    // A missed down callback, then a missed release while the other pad
+    // delivers an entire tap between two game updates.
+    pressed[1] = 1;
+    snapshot(&pads[1], poll_test, poll_button_test);
+    assert(oc_read(5, 16, 1) == 1);
+    pressed[1] = 0;
+    button_event(&pads[2], 16, 1);
+    button_event(&pads[2], 16, 0);
+    snapshot(&pads[1], poll_test, poll_button_test);
+    snapshot(&pads[2], poll_test, poll_button_test);
+    assert(oc_read(5, 16, 1) == 0);
+    assert(oc_read(4, 16, 1) == 1 && oc_read(4, 16, 1) == 1);
+    snapshot(&pads[2], poll_test, poll_button_test);
+    assert(oc_read(4, 16, 1) == 0 && pads[2].taps == 1);
+    assert(pads[2].presses == 1 && pads[1].presses == 1);
     assert(!oc_bind(2, "Wireless Controller"));
     assert(oc_read(2, 0, 0) == UNAVAILABLE);
     puts("Native routing tests passed");

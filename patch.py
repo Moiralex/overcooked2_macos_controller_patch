@@ -114,7 +114,10 @@ def apply(app, restore):
     replace(plugin, payload)
     replace(marker, digest(payload).encode(), 0o644)
     replace(dll, patched)
-    print(f'Native patch applied to {app}')
+    if (dll.read_bytes() != patched or plugin.read_bytes() != payload
+            or marker.read_text() != digest(payload)):
+        raise ValueError('Installation verification failed. Run Restore.command before playing.')
+    print(f'Verified native v3 stick and button patch in {app}')
 
 
 def build(app):

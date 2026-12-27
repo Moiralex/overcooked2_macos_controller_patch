@@ -20,6 +20,7 @@ typedef struct {
     uint64_t last_summary;
     float stick[4];
     int have_snapshot;
+    unsigned pending, down, presses, taps, button_corrections;
 } Pad;
 static Pad pads[SLOTS + 1];
 static int slots[UNITY_IDS + 1];
@@ -50,6 +51,12 @@ static float normalized(long value, long low, long high, int trigger) {
     return trigger ? fraction : 2 * fraction - 1;
 }
 
+// A complete press and release can occur between two Unity updates.
+static void button_event(Pad *pad, int i, int pressed) {
+    if (pressed && !pad->button[i]) pad->pending |= 1u << i;
+    pad->button[i] = pressed;
+}
+
 static void sample(Pad *pad, IOHIDValueRef value) {
     IOHIDElementRef element = IOHIDValueGetElement(value);
     long v = IOHIDValueGetIntegerValue(value);
@@ -67,7 +74,7 @@ static void sample(Pad *pad, IOHIDValueRef value) {
     }
     for (int i = 0; i < BUTTONS; ++i)
         if (pad->buttons[i] == element) {
-            pad->button[i] = v != 0;
+            button_event(pad, i, v != 0);
             if (v && !pad->logged_press) {
                 fprintf(stderr, "[OC2Native] GamePad-%ld first press index %d\n", pad - pads, i);
                 pad->logged_press = 1;
@@ -132,6 +139,7 @@ static void start(void) {
     static int attempted;
     if (attempted) return;
     attempted = 1;
+    fprintf(stderr, "[OC2Native] v3 stick and button snapshots enabled\n");
     manager = IOHIDManagerCreate(NULL, 0);
     if (!manager) return;
     int gamepad = kHIDUsage_GD_GamePad, desktop = kHIDPage_GenericDesktop;
@@ -182,7 +190,14 @@ static float poll_axis(Pad *pad, int i) {
                       IOHIDElementGetLogicalMax(element), 0);
 }
 
-static void snapshot(Pad *pad, float (*poll)(Pad *, int)) {
+static float poll_button(Pad *pad, int i) {
+    IOHIDValueRef value = NULL;
+    if (IOHIDDeviceGetValue(pad->device, pad->buttons[i], &value) || !value)
+        return UNAVAILABLE;
+    return IOHIDValueGetIntegerValue(value) != 0;
+}
+
+static void snapshot(Pad *pad, float (*poll)(Pad *, int), float (*button_poll)(Pad *, int)) {
     for (int i = 0; i < 4; ++i) {
         if (!pad->axes[i]) continue;
         float latest = poll(pad, i);
@@ -195,6 +210,25 @@ static void snapshot(Pad *pad, float (*poll)(Pad *, int)) {
         // On failed reads keep the latest HID event, never synthesize zero.
         pad->stick[i] = pad->axis[i];
     }
+    unsigned held = 0;
+    for (int i = 0; i < BUTTONS; ++i) {
+        if (!pad->buttons[i]) continue;
+        float latest = button_poll(pad, i);
+        if (latest == UNAVAILABLE) {
+            pad->failures++;
+        } else {
+            if (latest != pad->button[i]) pad->button_corrections++;
+            pad->button[i] = latest;
+        }
+        if (pad->button[i]) held |= 1u << i;
+    }
+    // Preserve a quick tap for exactly one update. Repeated reads within
+    // the same update must agree. A held press only counts on its edge.
+    unsigned taps = pad->pending & ~held & ~pad->down;
+    pad->taps += __builtin_popcount(taps);
+    pad->presses += __builtin_popcount((held | taps) & ~pad->down);
+    pad->down = held | taps;
+    pad->pending = 0;
     pad->have_snapshot = 1;
 }
 
@@ -210,15 +244,16 @@ void oc_tick(int id) {
     if (id < 1 || id > UNITY_IDS || !slots[id]) return;
     Pad *pad = &pads[slots[id]];
     if (!pad->device) return;
-    snapshot(pad, poll_axis);
+    snapshot(pad, poll_axis, poll_button);
     float x = pad->stick[0], y = pad->stick[1];
     ++pad->frames;
     pad->held_right += x > 0.7f;
     pad->centered += x*x + y*y <= 0.04f;
     if (due(&pad->last_summary)) {
-        fprintf(stderr, "[OC2Native] pad=%d x=%.2f y=%.2f ticks=%u right=%u center=%u corrected=%u failures=%u\n",
+        fprintf(stderr, "[OC2Native] pad=%d x=%.2f y=%.2f ticks=%u right=%u center=%u corrected=%u failures=%u presses=%u short=%u buttonCorrections=%u\n",
                 slots[id], x, y, pad->frames, pad->held_right, pad->centered,
-                pad->corrections, pad->failures);
+                pad->corrections, pad->failures, pad->presses, pad->taps, pad->button_corrections);
+        pad->presses = pad->taps = pad->button_corrections = 0;
         pad->frames = pad->held_right = pad->centered = pad->corrections = pad->failures = 0;
     }
 }
@@ -253,12 +288,13 @@ float oc_read(int id, int index, int button) {
     if (!pad->device) return UNAVAILABLE;
     if (button) {
         if (index >= BUTTONS || !pad->buttons[index]) return UNAVAILABLE;
-        if (index == 16 && pad->button[index] && !pad->logged_read) {
+        int pressed = pad->have_snapshot ? !!(pad->down & (1u << index)) : pad->button[index];
+        if (index == 16 && pressed && !pad->logged_read) {
             fprintf(stderr, "[OC2Native] GamePad-%d A read by InControl (Unity %d)\n",
                     slots[id], id);
             pad->logged_read = 1;
         }
-        return pad->button[index];
+        return pressed;
     }
     if (index >= AXES || !pad->axes[index]) return UNAVAILABLE;
     return index < 4 && pad->have_snapshot ? pad->stick[index] : pad->axis[index];

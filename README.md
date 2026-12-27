@@ -79,3 +79,13 @@ including the incoming X/Z and the suppression flag from the previous step.
 Chef identifiers are instance hashes, not pad numbers. Compare proportions
 within each line, since movement steps and device ticks can run at different
 rates. A held input at both stages points to later movement or physics logic.
+
+## Updating from the first native version
+
+Quit the game and run `Launch.command` again after updating the patcher.
+Steam Play keeps using the previously installed build. Check for
+`Verified native v3 stick and button patch` in Terminal and
+`[OC2Native] v3 stick and button snapshots enabled` in Unity's Player.log.
+The reader polls button states once per update and also retains a press that
+begins and ends between updates for a single tick. The per-pad summaries
+include press counts, short taps and button corrections from polling.
