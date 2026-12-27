@@ -12,6 +12,7 @@ typedef struct {
     IOHIDDeviceRef device;
     IOHIDElementRef axes[AXES], buttons[BUTTONS];
     float axis[AXES], button[BUTTONS];
+    int logged_press, logged_stick, logged_read;
     CFArrayRef elements;
 } Pad;
 static Pad pads[SLOTS + 1];
@@ -50,11 +51,22 @@ static void sample(Pad *pad, IOHIDValueRef value) {
         if (pad->axes[i] == element) {
             pad->axis[i] = normalized(v, IOHIDElementGetLogicalMin(element),
                                       IOHIDElementGetLogicalMax(element), i >= 4);
+            if (i < 2 && !pad->logged_stick && pad->axis[i] != UNAVAILABLE &&
+                (pad->axis[i] > 0.6f || pad->axis[i] < -0.6f)) {
+                fprintf(stderr, "[OC2Native] GamePad-%ld stick moved\n", pad - pads);
+                pad->logged_stick = 1;
+            }
             return;
         }
     }
     for (int i = 0; i < BUTTONS; ++i)
-        if (pad->buttons[i] == element) pad->button[i] = v != 0;
+        if (pad->buttons[i] == element) {
+            pad->button[i] = v != 0;
+            if (v && !pad->logged_press) {
+                fprintf(stderr, "[OC2Native] GamePad-%ld first press index %d\n", pad - pads, i);
+                pad->logged_press = 1;
+            }
+        }
 }
 
 static void changed(void *ctx, IOReturn status, void *sender, IOHIDValueRef value) {
@@ -157,7 +169,14 @@ float oc_read(int id, int index, int button) {
     if (id < 1 || id > UNITY_IDS || !slots[id] || index < 0) return UNAVAILABLE;
     Pad *pad = &pads[slots[id]];
     if (!pad->device) return UNAVAILABLE;
-    if (button)
-        return index < BUTTONS && pad->buttons[index] ? pad->button[index] : UNAVAILABLE;
+    if (button) {
+        if (index >= BUTTONS || !pad->buttons[index]) return UNAVAILABLE;
+        if (index == 16 && pad->button[index] && !pad->logged_read) {
+            fprintf(stderr, "[OC2Native] GamePad-%d A read by InControl (Unity %d)\n",
+                    slots[id], id);
+            pad->logged_read = 1;
+        }
+        return pad->button[index];
+    }
     return index < AXES && pad->axes[index] ? pad->axis[index] : UNAVAILABLE;
 }
