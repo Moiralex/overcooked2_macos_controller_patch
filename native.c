@@ -28,6 +28,13 @@ static int slot_number(const char *name) {
     return 0;
 }
 
+// Translate Steam's Xbox HID usages, not their order in the report, to
+// Xbox360MacProfile's Unity button indices. Usages 12..15 are the D-pad.
+static int button_index(int usage) {
+    static const int map[] = {-1, 16,17,18,19, 13,14, 11,12, 9,10,15, 5,6,7,8};
+    return usage > 0 && usage <= 15 ? map[usage] : -1;
+}
+
 static float normalized(long value, long low, long high, int trigger) {
     if (high <= low) return UNAVAILABLE;
     if (value < low) value = low;
@@ -93,8 +100,8 @@ static void connected(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef d
         if (page == kHIDPage_GenericDesktop) {
             for (int i = 0; i < AXES; ++i)
                 if (id == usage[i]) pad->axes[i] = e;
-        } else if (page == kHIDPage_Button && id >= 1 && id <= BUTTONS) {
-            pad->buttons[id - 1] = e;
+        } else if (page == kHIDPage_Button && button_index(id) >= 0) {
+            pad->buttons[button_index(id)] = e;
         } else continue;
         IOHIDValueRef initial = NULL;
         if (!IOHIDDeviceGetValue(device, e, &initial) && initial) sample(pad, initial);
@@ -109,12 +116,18 @@ static void start(void) {
     attempted = 1;
     manager = IOHIDManagerCreate(NULL, 0);
     if (!manager) return;
-    const void *keys[] = {CFSTR(kIOHIDTransportKey)};
-    const void *values[] = {CFSTR("Virtual")};
-    CFDictionaryRef match = CFDictionaryCreate(NULL, keys, values, 1,
+    int gamepad = kHIDUsage_GD_GamePad, desktop = kHIDPage_GenericDesktop;
+    CFNumberRef usage = CFNumberCreate(NULL, kCFNumberIntType, &gamepad);
+    CFNumberRef page = CFNumberCreate(NULL, kCFNumberIntType, &desktop);
+    const void *keys[] = {CFSTR(kIOHIDTransportKey), CFSTR(kIOHIDDeviceUsageKey),
+                          CFSTR(kIOHIDDeviceUsagePageKey)};
+    const void *values[] = {CFSTR("Virtual"), usage, page};
+    CFDictionaryRef match = CFDictionaryCreate(NULL, keys, values, 3,
         &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     IOHIDManagerSetDeviceMatching(manager, match);
     CFRelease(match);
+    CFRelease(usage);
+    CFRelease(page);
     IOHIDManagerRegisterDeviceMatchingCallback(manager, connected, NULL);
     IOHIDManagerRegisterDeviceRemovalCallback(manager, removed, NULL);
     IOHIDManagerRegisterInputValueCallback(manager, changed, NULL);
@@ -133,7 +146,10 @@ int oc_bind(int id, const char *name) {
     if (id < 1 || id > UNITY_IDS) return 0;
     int slot = name && !strncmp(name, "Microsoft ", 10) ? slot_number(name + 10) : 0;
     slots[id] = slot;
-    if (slot) start();
+    if (slot) {
+        start();
+        fprintf(stderr, "[OC2Native] Unity %d -> GamePad-%d\n", id, slot);
+    }
     return slot != 0;
 }
 

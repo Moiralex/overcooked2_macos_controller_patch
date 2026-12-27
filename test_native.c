@@ -2,6 +2,9 @@
 #include <assert.h>
 
 int main(void) {
+    const int report[] = {12,13,14,15,9,10,7,8,5,6,11,1,2,3,4};
+    for (int i = 0; i < 15; i++) assert(button_index(report[i]) == 5+i);
+    assert(button_index(0) == -1 && button_index(16) == -1);
     assert(normalized(-32768, -32768, 32767, 0) == -1);
     assert(normalized(32767, -32768, 32767, 0) == 1);
     assert(normalized(0, 0, 255, 1) == 0);
