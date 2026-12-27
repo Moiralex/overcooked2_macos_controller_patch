@@ -10,7 +10,13 @@
 enum { SLOTS = 4, UNITY_IDS = 11, AXES = 6, BUTTONS = 20 };
 #define UNAVAILABLE (-2.0f)
 
+enum Model { NONE, XBOX, DS4 };
+static int direct;
+static enum Model assigned[UNITY_IDS + 1];
+
 typedef struct {
+    enum Model model;
+    IOHIDElementRef hat;
     IOHIDDeviceRef device;
     IOHIDElementRef axes[AXES], buttons[BUTTONS];
     float axis[AXES], button[BUTTONS];
@@ -43,6 +49,22 @@ static int button_index(int usage) {
     return usage > 0 && usage <= 15 ? map[usage] : -1;
 }
 
+// Direct mode uses the physical report descriptors of the two tested IDs.
+static int physical_button(enum Model model, int usage) {
+    // Square, cross, circle, triangle, shoulders, triggers, share/options,
+    // stick clicks, PS. The analog triggers have dedicated axes.
+    static const int sony[] = {-1,18,16,17,19,13,14,-1,-1,10,9,11,12,15};
+    if (model != DS4) return button_index(usage);
+    return usage > 0 && usage <= 13 ? sony[usage] : -1;
+}
+
+static int hat_down(long hat, int index) {
+    static const int directions[] = {0, 4, 6, 2};
+    if (hat < 0 || hat > 7 || index < 5 || index > 8) return 0;
+    int difference = (hat - directions[index-5] + 8) % 8;
+    return difference <= 1 || difference == 7;
+}
+
 static float normalized(long value, long low, long high, int trigger) {
     if (high <= low) return UNAVAILABLE;
     if (value < low) value = low;
@@ -60,6 +82,10 @@ static void button_event(Pad *pad, int i, int pressed) {
 static void sample(Pad *pad, IOHIDValueRef value) {
     IOHIDElementRef element = IOHIDValueGetElement(value);
     long v = IOHIDValueGetIntegerValue(value);
+    if (element == pad->hat) {
+        for (int i=5; i<=8; ++i) button_event(pad, i, hat_down(v, i));
+        return;
+    }
     for (int i = 0; i < AXES; ++i) {
         if (pad->axes[i] == element) {
             pad->axis[i] = normalized(v, IOHIDElementGetLogicalMin(element),
@@ -95,9 +121,39 @@ static void clear_pad(Pad *pad) {
     memset(pad, 0, sizeof(*pad));
 }
 
+// Pair only like devices. Recompute on both Unity and HID hotplug events,
+// since the callbacks may arrive in either order.
+static void pair_physical(void) {
+    unsigned used = 0;
+    for (int id=1; id<=UNITY_IDS; ++id) {
+        int selected = 0;
+        if (assigned[id]) {
+            for (int i=1; i<=SLOTS; ++i) {
+                if (pads[i].device && pads[i].model == assigned[id] && !(used & (1u<<i))) {
+                    selected = i;
+                    used |= 1u<<i;
+                    break;
+                }
+            }
+        }
+        if (slots[id] != selected)
+            fprintf(stderr, "[OC2Native] direct Unity %d -> physical slot %d\n", id, selected);
+        slots[id] = selected;
+    }
+}
+
+static int number_property(IOHIDDeviceRef device, CFStringRef key) {
+    CFNumberRef value = IOHIDDeviceGetProperty(device, key);
+    int number = 0;
+    if (value && CFGetTypeID(value) == CFNumberGetTypeID())
+        CFNumberGetValue(value, kCFNumberIntType, &number);
+    return number;
+}
+
 static void removed(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef device) {
     for (int i = 1; i <= SLOTS; ++i)
         if (pads[i].device == device) clear_pad(&pads[i]);
+    if (direct) pair_physical();
 }
 
 static void connected(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef device) {
@@ -105,32 +161,54 @@ static void connected(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef d
     char name[64];
     CFStringRef product = IOHIDDeviceGetProperty(device, CFSTR(kIOHIDProductKey));
     CFTypeRef transport = IOHIDDeviceGetProperty(device, CFSTR(kIOHIDTransportKey));
-    if (!transport || !CFEqual(transport, CFSTR("Virtual")) || !product ||
+    if (!transport || !product ||
         CFGetTypeID(product) != CFStringGetTypeID() ||
         !CFStringGetCString(product, name, sizeof(name), kCFStringEncodingUTF8)) return;
-    int slot = slot_number(name);
+    int slot = 0;
+    enum Model model = XBOX;
+    if (direct) {
+        int vid = number_property(device, CFSTR(kIOHIDVendorIDKey));
+        int pid = number_property(device, CFSTR(kIOHIDProductIDKey));
+        if (CFEqual(transport, CFSTR("Virtual"))) return;
+        if (vid == 0x054c && pid == 0x05c4) model = DS4;
+        else if (vid != 0x045e || pid != 0x028e) return;
+        for (int i=1; i<=SLOTS; ++i) {
+            if (pads[i].device == device) return;
+            if (!slot && !pads[i].device) slot = i;
+        }
+    } else if (CFEqual(transport, CFSTR("Virtual"))) {
+        slot = slot_number(name);
+    }
     if (!slot) return;
     Pad *pad = &pads[slot];
     if (pad->device == device) return;
     clear_pad(pad);
+    pad->model = model;
     pad->device = (IOHIDDeviceRef)CFRetain(device);
     pad->elements = IOHIDDeviceCopyMatchingElements(device, NULL, 0);
     if (!pad->elements) { clear_pad(pad); return; }
     // Xbox 360 Mac profile: X/Y, Rx/Ry, Z/Rz (two independent triggers).
-    const int usage[AXES] = {0x30, 0x31, 0x33, 0x34, 0x32, 0x35};
+    static const int xbox[] = {0x30, 0x31, 0x33, 0x34, 0x32, 0x35};
+    static const int sony[] = {0x30, 0x31, 0x32, 0x35, 0x33, 0x34};
+    const int *usage = model == DS4 ? sony : xbox;
     for (CFIndex j = 0; j < CFArrayGetCount(pad->elements); ++j) {
         IOHIDElementRef e = (IOHIDElementRef)CFArrayGetValueAtIndex(pad->elements, j);
         if (IOHIDElementGetType(e) > kIOHIDElementTypeInput_ScanCodes) continue;
         int page = IOHIDElementGetUsagePage(e), id = IOHIDElementGetUsage(e);
         if (page == kHIDPage_GenericDesktop) {
+            if (model == DS4 && id == 0x39) {
+                pad->hat = e;
+                for (int i=5; i<=8; ++i) pad->buttons[i] = e;
+            }
             for (int i = 0; i < AXES; ++i)
                 if (id == usage[i]) pad->axes[i] = e;
-        } else if (page == kHIDPage_Button && button_index(id) >= 0) {
-            pad->buttons[button_index(id)] = e;
+        } else if (page == kHIDPage_Button && physical_button(model, id) >= 0) {
+            pad->buttons[physical_button(model, id)] = e;
         } else continue;
         IOHIDValueRef initial = NULL;
         if (!IOHIDDeviceGetValue(device, e, &initial) && initial) sample(pad, initial);
     }
+    if (direct) pair_physical();
     fprintf(stderr, "[OC2Native] %s X=%d Y=%d A=%d\n", name,
             !!pad->axes[0], !!pad->axes[1], !!pad->buttons[16]);
 }
@@ -139,7 +217,8 @@ static void start(void) {
     static int attempted;
     if (attempted) return;
     attempted = 1;
-    fprintf(stderr, "[OC2Native] v3 stick and button snapshots enabled\n");
+    fprintf(stderr, "[OC2Native] %s stick and button snapshots enabled\n",
+            direct ? "v4 physical" : "v3");
     manager = IOHIDManagerCreate(NULL, 0);
     if (!manager) return;
     int gamepad = kHIDUsage_GD_GamePad, desktop = kHIDPage_GenericDesktop;
@@ -148,7 +227,7 @@ static void start(void) {
     const void *keys[] = {CFSTR(kIOHIDTransportKey), CFSTR(kIOHIDDeviceUsageKey),
                           CFSTR(kIOHIDDeviceUsagePageKey)};
     const void *values[] = {CFSTR("Virtual"), usage, page};
-    CFDictionaryRef match = CFDictionaryCreate(NULL, keys, values, 3,
+    CFDictionaryRef match = CFDictionaryCreate(NULL, keys + direct, values + direct, 3 - direct,
         &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     IOHIDManagerSetDeviceMatching(manager, match);
     CFRelease(match);
@@ -179,6 +258,23 @@ int oc_bind(int id, const char *name) {
     return slot != 0;
 }
 
+// This entry point is used only by the optional physical-device patch.
+// Unity may prefix the Xbox product with a vendor name or a replacement glyph.
+int oc_direct(int id, const char *name) {
+    if (id < 1 || id > UNITY_IDS) return 0;
+    direct = 1;
+    assigned[id] = NONE;
+    if (name && strstr(name, "Microsoft Corporation Controller")) assigned[id] = XBOX;
+    if (name && strstr(name, "DUALSHOCK 4 Wireless Controller")) assigned[id] = DS4;
+    if (assigned[id]) {
+        start();
+        fprintf(stderr, "[OC2Native] direct Unity %d model %s\n", id,
+                assigned[id] == XBOX ? "Xbox360" : "DS4");
+    }
+    pair_physical();
+    return assigned[id] != NONE;
+}
+
 // Read only input elements. Their HID values are already maintained by macOS.
 // Do not force a USB report, smooth movement, or expire an unchanged direction.
 static float poll_axis(Pad *pad, int i) {
@@ -194,6 +290,7 @@ static float poll_button(Pad *pad, int i) {
     IOHIDValueRef value = NULL;
     if (IOHIDDeviceGetValue(pad->device, pad->buttons[i], &value) || !value)
         return UNAVAILABLE;
+    if (pad->buttons[i] == pad->hat) return hat_down(IOHIDValueGetIntegerValue(value), i);
     return IOHIDValueGetIntegerValue(value) != 0;
 }
 
@@ -283,11 +380,12 @@ void oc_move(int key, float x, float z, int suppressed) {
 }
 
 float oc_read(int id, int index, int button) {
-    if (id < 1 || id > UNITY_IDS || !slots[id] || index < 0) return UNAVAILABLE;
+    if (id < 1 || id > UNITY_IDS || index < 0) return UNAVAILABLE;
+    if (!slots[id]) return direct && assigned[id] ? 0 : UNAVAILABLE;
     Pad *pad = &pads[slots[id]];
     if (!pad->device) return UNAVAILABLE;
     if (button) {
-        if (index >= BUTTONS || !pad->buttons[index]) return UNAVAILABLE;
+        if (index >= BUTTONS || !pad->buttons[index]) return direct ? 0 : UNAVAILABLE;
         int pressed = pad->have_snapshot ? !!(pad->down & (1u << index)) : pad->button[index];
         if (index == 16 && pressed && !pad->logged_read) {
             fprintf(stderr, "[OC2Native] GamePad-%d A read by InControl (Unity %d)\n",
@@ -296,6 +394,6 @@ float oc_read(int id, int index, int button) {
         }
         return pressed;
     }
-    if (index >= AXES || !pad->axes[index]) return UNAVAILABLE;
+    if (index >= AXES || !pad->axes[index]) return direct ? 0 : UNAVAILABLE;
     return index < 4 && pad->have_snapshot ? pad->stick[index] : pad->axis[index];
 }

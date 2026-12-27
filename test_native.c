@@ -74,5 +74,19 @@ int main(void) {
     assert(pads[2].presses == 1 && pads[1].presses == 1);
     assert(!oc_bind(2, "Wireless Controller"));
     assert(oc_read(2, 0, 0) == UNAVAILABLE);
+    assert(physical_button(DS4, 2)==16 && physical_button(DS4, 1)==18);
+    assert(physical_button(DS4, 3)==17 && physical_button(DS4, 4)==19);
+    assert(hat_down(1,5) && hat_down(1,8) && !hat_down(1,6) && !hat_down(8,5));
+    pads[1].model = DS4;
+    pads[2].model = XBOX;
+    assert(!oc_direct(1, "Microsoft GamePad-1"));
+    assert(!oc_direct(2, "Microsoft GamePad-2"));
+    assert(oc_direct(3, "�Microsoft Corporation Controller"));
+    assert(oc_direct(4, " DUALSHOCK 4 Wireless Controller"));
+    assert(slots[3] == 2 && slots[4] == 1);
+    assert(oc_read(3,0,0) == 1 && oc_read(4,0,0) == 0);
+    pads[2].device = NULL;
+    pair_physical();
+    assert(oc_read(3,0,0) == 0 && slots[4] == 1);
     puts("Native routing tests passed");
 }
