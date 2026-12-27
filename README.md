@@ -4,6 +4,15 @@ Standalone macOS patch for a single verified Steam x86_64 build. Requires
 Python 3.9+, Apple command line tools, Steam Input and the original game
 or its original Assembly-CSharp.dll.bak. The old patcher is independent.
 
+## Install and launch through Steam
+
+Close the game, enable Steam Input for Overcooked! 2 and double-click
+`Launch.command` once. It installs the native patch and starts the game
+through Steam. `TestInSteam.command` does the same thing. Both leave the patch
+installed, even if the launch fails. You can close Terminal and use Steam Play
+on future launches. Steam updates or verifying game files can overwrite it.
+To install without launching, run `python3 patch.py install`.
+
 ## Restore the original Steam game
 
 Quit Overcooked. Double-click `Restore.command` or run `python3 patch.py restore`.
@@ -20,7 +29,7 @@ as unknown again. The test copy under build/ is separate.
 2. Run `sh test.sh` for native routing tests and the bundled Mono integration
    tests. Simulated readings do not verify real HID access.
 3. With Steam running and the original game closed, double-click
-   `Launch.command`. Leave Terminal open. Check build/Player.log and
+   `LaunchCopy.command`. Leave Terminal open. Check build/Player.log and
    build/launch.log for startup errors and lines containing [OC2Native].
    A normal Steam Play launch targets the installed game instead. Steam
    may apply different controller settings to a separately launched copy.
@@ -32,7 +41,7 @@ The test copy shares game preferences and saves with the installed game.
 To revert the test copy itself, run
 `python3 patch.py restore --app build/Overcooked2.app`.
 
-## Optional Steam installation
+## Installation details
 
 With the game closed, `python3 patch.py install` builds directly from the
 verified stock DLL and installs the native plugin. Use `python3 patch.py status`

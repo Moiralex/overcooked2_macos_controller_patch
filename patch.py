@@ -131,14 +131,24 @@ def build(app):
     apply(target, False)
 
 
+def launch(app):
+    if app != APP.resolve():
+        raise ValueError('Steam launch requires the default Steam installation.')
+    apply(app, False)
+    print('Native patch installed. Use Restore.command to remove it.')
+    subprocess.run(['/usr/bin/open', 'steam://rungameid/728880'], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['build', 'install', 'restore', 'status'])
+    parser.add_argument('action', choices=['build', 'install', 'restore', 'status', 'launch'])
     parser.add_argument('--app', type=Path, default=APP)
     args = parser.parse_args()
     app = args.app.expanduser().resolve()
     try:
-        if args.action == 'status':
+        if args.action == 'launch':
+            launch(app)
+        elif args.action == 'status':
             print(f'{app}: {mode(app, (app / DLL).read_bytes())}')
         elif args.action == 'build':
             build(app)
