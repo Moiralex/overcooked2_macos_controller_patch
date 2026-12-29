@@ -14,7 +14,7 @@
 enum { SLOTS = 4, UNITY_IDS = 11, AXES = 6, BUTTONS = 20 };
 #define UNAVAILABLE (-2.0f)
 
-enum Model { NONE, XBOX, DS4, PS3, TWO_IN_ONE };
+enum Model { NONE, XBOX, DS4, PS3, TWO_IN_ONE, CUSTOM };
 static const char *model_names[] = {"none", "Xbox360", "DS4", "PS3", "2In1"};
 
 static enum Model physical_model(int vid, int pid) {
@@ -24,11 +24,14 @@ static enum Model physical_model(int vid, int pid) {
     if (vid == 0x0e8f && pid == 0x0003) return TWO_IN_ONE;
     return NONE;
 }
+static int slot_number(const char *name);
+#include "profiles.h"
 static int direct;
 static enum Model assigned[UNITY_IDS + 1];
 
 typedef struct {
     enum Model model;
+    Profile *profile;
     IOHIDElementRef hat;
     uint8_t report[1024];
     unsigned report_id, packets;
@@ -179,7 +182,7 @@ static void sample(Pad *pad, IOHIDValueRef value) {
     IOHIDElementRef element = IOHIDValueGetElement(value);
     long v = IOHIDValueGetIntegerValue(value);
     if (element == pad->hat) {
-        for (int i=5; i<=8; ++i) button_event(pad, i, hat_down(v, i));
+        for (int i=5; i<=8; ++i) if (pad->buttons[i]==element) button_event(pad, i, hat_down(v, i));
         return;
     }
     for (int i = 0; i < AXES; ++i) {
@@ -254,19 +257,22 @@ static void removed(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef dev
 
 static void connected(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef device) {
     if (status) return;
-    char name[64];
+    char name[256];
     CFStringRef product = IOHIDDeviceGetProperty(device, CFSTR(kIOHIDProductKey));
     CFTypeRef transport = IOHIDDeviceGetProperty(device, CFSTR(kIOHIDTransportKey));
     if (!transport || !product ||
         CFGetTypeID(product) != CFStringGetTypeID() ||
         !CFStringGetCString(product, name, sizeof(name), kCFStringEncodingUTF8)) return;
     int slot = 0;
+    Profile *profile = NULL;
     enum Model model = XBOX;
     if (direct) {
         int vid = number_property(device, CFSTR(kIOHIDVendorIDKey));
         int pid = number_property(device, CFSTR(kIOHIDProductIDKey));
         if (CFEqual(transport, CFSTR("Virtual"))) return;
         model = physical_model(vid, pid);
+        profile = lookup(vid,pid);
+        if (!model && profile) model = CUSTOM + (profile-profiles);
         if (!model) return;
         for (int i=1; i<=SLOTS; ++i) {
             if (pads[i].device == device) return;
@@ -280,6 +286,7 @@ static void connected(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef d
     if (pad->device == device) return;
     clear_pad(pad);
     pad->model = model;
+    pad->profile = profile;
     pad->device = (IOHIDDeviceRef)CFRetain(device);
     pad->elements = IOHIDDeviceCopyMatchingElements(device, NULL, 0);
     if (!pad->elements) { clear_pad(pad); return; }
@@ -295,12 +302,15 @@ static void connected(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef d
         if (IOHIDElementGetType(e) > kIOHIDElementTypeInput_ScanCodes) continue;
         int page = IOHIDElementGetUsagePage(e), id = IOHIDElementGetUsage(e);
         if (page == kHIDPage_GenericDesktop) {
-            if ((model == DS4 || model == TWO_IN_ONE) && id == 0x39) {
+            if ((model == DS4 || model == TWO_IN_ONE || model >= CUSTOM) && id == 0x39) {
                 pad->hat = e;
-                for (int i=5; i<=8; ++i) pad->buttons[i] = e;
+                for (int i=5; i<=8; ++i) if (model<CUSTOM || !profile->buttons[i]) pad->buttons[i] = e;
             }
             for (int i = 0; i < AXES; ++i)
-                if (id == usage[i]) pad->axes[i] = e;
+                if (model >= CUSTOM ? (i<4 && id==profile->axes[i]) : id==usage[i]) pad->axes[i] = e;
+        } else if (model >= CUSTOM && page == kHIDPage_Button) {
+            for (int i=5; i<BUTTONS; ++i)
+                if (id && profile->buttons[i]==id) pad->buttons[i]=e;
         } else if (page == kHIDPage_Button && model == TWO_IN_ONE && (id == 5 || id == 6)) {
             pad->axes[id-1] = e;
         } else if (page == kHIDPage_Button && physical_button(model, id) >= 0) {
@@ -336,7 +346,7 @@ static void start(void) {
     if (attempted) return;
     attempted = 1;
     LOG("[OC2Native] %s stick and button snapshots enabled\n",
-            direct ? "v6 physical" : "v3");
+            direct ? "physical" : "virtual");
     manager = IOHIDManagerCreate(NULL, 0);
     if (!manager) return;
     CFDictionaryRef gamepad = device_match(kHIDUsage_GD_GamePad, direct);
@@ -380,6 +390,14 @@ int oc_bind(int id, const char *name) {
 // Unity may prefix the Xbox product with a vendor name or a replacement glyph.
 int oc_direct(int id, const char *name) {
     if (id < 1 || id > UNITY_IDS) return 0;
+    static int loaded;
+    if (!loaded) {
+        loaded = 1;
+        const char *home=getenv("HOME");
+        char path[PATH_MAX];
+        if (home && snprintf(path,sizeof(path),"%s/Library/Application Support/OC2Native/profiles.plist",home)<sizeof(path))
+            load_profiles(path);
+    }
     direct = 1;
     assigned[id] = NONE;
     if (name && strstr(name, "Microsoft Corporation Controller")) assigned[id] = XBOX;
@@ -387,10 +405,20 @@ int oc_direct(int id, const char *name) {
     if (name && strstr(name, "PLAYSTATION(R)3 Controller")) assigned[id] = PS3;
     if (name && (strstr(name, "2In1 USB Joystick") || strstr(name, "Piranha xtreme")))
         assigned[id] = TWO_IN_ONE;
+    if (name && !assigned[id] && !slot_number(name) && strncmp(name, "Microsoft GamePad-", 18)) {
+        while (*name==' ') name++;
+        for (int i=0;i<profile_count;i++) {
+            Profile *p=&profiles[i];
+            if (strcmp(name,p->name)) continue;
+            enum Model known=physical_model(p->vid,p->pid);
+            assigned[id]=known ? known : CUSTOM+i;
+            break;
+        }
+    }
     if (assigned[id]) {
         start();
         LOG("[OC2Native] direct Unity %d model %s\n", id,
-                model_names[assigned[id]]);
+                assigned[id]>=CUSTOM ? "custom" : model_names[assigned[id]]);
     }
     pair_physical();
     return assigned[id] != NONE;
@@ -507,6 +535,8 @@ float oc_read(int id, int index, int button) {
     Pad *pad = &pads[slots[id]];
     if (!pad->device) return UNAVAILABLE;
     if (button) {
+        if (index < BUTTONS && pad->profile && pad->model<CUSTOM)
+            index=pad->profile->buttons[index];
         if (index >= BUTTONS || (!pad->buttons[index] && !pad->report_id)) return direct ? 0 : UNAVAILABLE;
         int pressed = pad->have_snapshot ? !!(pad->down & (1u << index)) : pad->button[index];
         if (index == 16 && pressed && !pad->logged_read) {
@@ -521,6 +551,6 @@ float oc_read(int id, int index, int button) {
     // Physical Xbox sticks report positive Y upwards. The Mac profile
     // expects negative Y upwards. Steam and DualShock already use that sign.
     if (direct && pad->model == XBOX && (index == 1 || index == 3) && value != UNAVAILABLE)
-        return -value;
-    return value;
+        value = -value;
+    return calibrated(pad->profile,index,value);
 }
