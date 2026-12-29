@@ -9,7 +9,7 @@ test ! -L "$app"
 test -f build/tests/stock.dll
 codesign --verify --deep --strict "$bundle"
 backend() {
-    "$res/runtime/bin/python3.11" -BESs "$res/patch.py" --app "$app" "$@"
+    "$res/runtime/bin/python3.11" -BESs "$res/patch.pyc" --app "$app" "$@"
 }
 check_title() {
     "$bundle/Contents/MacOS/Setup" --inspect "$app" | grep -F "$1"

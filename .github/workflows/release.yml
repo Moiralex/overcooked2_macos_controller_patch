@@ -1,0 +1,52 @@
+name: macOS release
+
+on:
+  push:
+    branches: [release]
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-26
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a release branch commit
+        run: |
+          git merge-base --is-ancestor HEAD origin/release || {
+            echo "::error::Merge this commit into release before tagging it."
+            exit 1
+          }
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            echo "VERSION_TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+          else
+            echo "VERSION_TAG=v0.0.0" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install build dependencies
+        run: |
+          brew install python@3.11
+          echo "PY311=$(brew --prefix python@3.11)/Frameworks/Python.framework/Versions/3.11" >> "$GITHUB_ENV"
+
+      - name: Build and verify disk image
+        run: |
+          ./release.sh "$VERSION_TAG"
+          ./tests/test_dmg.sh "$VERSION_TAG"
+
+      - name: Publish tagged release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$VERSION_TAG" --verify-tag \
+            --title "Overcooked Controller Setup $VERSION_TAG" \
+            --notes "For Apple Silicon Macs running macOS 26. Open the DMG and drag the app into Applications. This build is ad-hoc signed and has not been notarized by Apple." \
+            build/OvercookedControllerSetup.dmg build/OvercookedControllerSetup.dmg.sha256

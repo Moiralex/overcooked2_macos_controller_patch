@@ -5,6 +5,8 @@ Steam version of Overcooked! 2. It addresses two problems in local multiplayer:
 controllers the game fails to recognize, and missed button presses or movement
 that stops while a stick is still held.
 
+[**Download the latest macOS release**](https://github.com/Moiralex/overcooked2_macos_controller_patch/releases/latest/download/OvercookedControllerSetup.dmg)
+
 ## Requirements
 
 - An Apple Silicon Mac running macOS 26
@@ -23,8 +25,13 @@ and have been tested together in four-player gameplay.
 
 ## Installation
 
-If you're starting from a copy of this repository, [build the setup app](#build-from-source)
-first.
+Open `OvercookedControllerSetup.dmg`, drag **Overcooked Controller Setup**
+into **Applications**, then eject the disk image. The app includes its own
+runtime. No development tools are required.
+
+The app is locally signed and has not been notarized by Apple. macOS may
+block it on first launch. If you prefer to build it yourself, follow the
+[build instructions](#build-from-source).
 
 1. Quit Overcooked! 2 and open **Overcooked Controller Setup**.
 2. The app looks for the game in the default Steam library. To select a
@@ -95,3 +102,21 @@ open "build/Overcooked Controller Setup.app"
 
 To run the tests, quit the game and run `python3 patch.py build` to create
 a separate test copy on APFS, then run `./test.sh`.
+
+## Publishing a release
+
+Merge changes into `release` and push the branch. GitHub Actions builds and
+checks the disk image on each push. To publish, tag a tested commit on that
+branch with a new version such as `v1.0.0` and push the tag.
+
+```sh
+git switch release
+git push -u origin release
+git tag -a v1.0.0 -m "Overcooked Controller Setup 1.0.0"
+git push origin v1.0.0
+```
+
+The [release workflow](.github/workflows/release.yml) attaches the DMG and
+its SHA-256 checksum to the GitHub release. The download link above points
+to the latest published DMG. To build those files locally without publishing,
+run `./release.sh v1.0.0`. Both files appear in `build/`.
