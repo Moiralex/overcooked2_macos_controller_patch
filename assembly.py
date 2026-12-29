@@ -1,9 +1,7 @@
 """Resolve Overcooked's managed input hooks by type, signature and IL."""
 from struct import pack
-import legacy
 from cli_image import Image, blob, compact, require
 
-BASE = legacy.BASE
 
 
 def token(table, rid):
@@ -141,7 +139,6 @@ class Game(Image):
         return self.emit()
 
 
-def patch(original, library, refresh=True, direct=False, diagnostics=False):
-    if not refresh:
-        return legacy.patch(original,library,False,direct)
+def patch(original, library, *, diagnostics=False, direct=True):
+    # The installer only passes direct=False to verify an existing virtual patch.
     return Game(original).install(library,direct,diagnostics)

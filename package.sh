@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-app="build/v9/Overcooked Controller Setup.app"
+app="build/Overcooked Controller Setup.app"
 contents="$app/Contents"
 res="$contents/Resources"
 py="${PY311:-/opt/homebrew/opt/python@3.11/Frameworks/Python.framework/Versions/3.11}"
@@ -16,11 +16,11 @@ if [[ -f "$contents/MacOS/Setup" ]] && /usr/sbin/lsof -t "$contents/MacOS/Setup"
 fi
 rm -rf "$app"
 mkdir -p "$contents/MacOS" "$res"/{release,debug} "$runtime/bin" "$dyn"
-cp patch.py assembly.py legacy.py cli_image.py "$res"
+cp patch.py assembly.py cli_image.py "$res"
 for mode in release debug; do
     flag=0
     if [[ $mode == debug ]]; then flag=1; fi
-    clang -arch x86_64 -Wall -Werror -O2 -DDIAGNOSTICS=$flag -dynamiclib -framework CoreFoundation -framework IOKit native.c -o "$res/$mode/libOC2Native.dylib"
+    clang -arch x86_64 -Wall -Werror -O2 -DDIAGNOSTICS=$flag -dynamiclib -framework CoreFoundation -framework IOKit native/native.c -o "$res/$mode/libOC2Native.dylib"
 done
 cp "$py/Python" "$runtime/Python"
 cp "$py/Resources/Python.app/Contents/MacOS/Python" "$runtime/bin/python3.11"
@@ -36,8 +36,8 @@ old=$(otool -L "$exe" | awk '/\/Python \(/{print $1}')
 install_name_tool -change "$old" @executable_path/../Python "$exe"
 install_name_tool -id @executable_path/../Python "$runtime/Python"
 codesign -fs - "$runtime/Python" "$exe" "$res"/{release,debug}/*.dylib
-cp Info.plist "$contents"
-swiftc -parse-as-library -swift-version 5 -module-cache-path build/ModuleCache Profile.swift Setup.swift -o "$contents/MacOS/Setup"
+cp gui/Info.plist "$contents"
+swiftc -parse-as-library -swift-version 5 -module-cache-path build/ModuleCache gui/Profile.swift gui/Setup.swift -o "$contents/MacOS/Setup"
 codesign -fs - "$app"
 codesign --verify --deep --strict "$app"
 if [[ -d build/Overcooked2.app ]]; then

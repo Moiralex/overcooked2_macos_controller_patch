@@ -1,4 +1,4 @@
-// macOS HID input for physical and Steam virtual gamepads. Called on Unity's main thread.
+// macOS HID input for physical gamepads. Called on Unity's main thread.
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/hid/IOHIDManager.h>
 #include <IOKit/hid/IOHIDUsageTables.h>
@@ -26,7 +26,6 @@ static enum Model physical_model(int vid, int pid) {
 }
 static int slot_number(const char *name);
 #include "profiles.h"
-static int direct;
 static enum Model assigned[UNITY_IDS + 1];
 
 typedef struct {
@@ -252,7 +251,7 @@ static int number_property(IOHIDDeviceRef device, CFStringRef key) {
 static void removed(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef device) {
     for (int i = 1; i <= SLOTS; ++i)
         if (pads[i].device == device) clear_pad(&pads[i]);
-    if (direct) pair_physical();
+    pair_physical();
 }
 
 static void connected(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef device) {
@@ -266,20 +265,16 @@ static void connected(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef d
     int slot = 0;
     Profile *profile = NULL;
     enum Model model = XBOX;
-    if (direct) {
-        int vid = number_property(device, CFSTR(kIOHIDVendorIDKey));
-        int pid = number_property(device, CFSTR(kIOHIDProductIDKey));
-        if (CFEqual(transport, CFSTR("Virtual"))) return;
-        model = physical_model(vid, pid);
-        profile = lookup(vid,pid);
-        if (!model && profile) model = CUSTOM + (profile-profiles);
-        if (!model) return;
-        for (int i=1; i<=SLOTS; ++i) {
-            if (pads[i].device == device) return;
-            if (!slot && !pads[i].device) slot = i;
-        }
-    } else if (CFEqual(transport, CFSTR("Virtual"))) {
-        slot = slot_number(name);
+    int vid = number_property(device, CFSTR(kIOHIDVendorIDKey));
+    int pid = number_property(device, CFSTR(kIOHIDProductIDKey));
+    if (CFEqual(transport, CFSTR("Virtual"))) return;
+    model = physical_model(vid, pid);
+    profile = lookup(vid,pid);
+    if (!model && profile) model = CUSTOM + (profile-profiles);
+    if (!model) return;
+    for (int i=1; i<=SLOTS; ++i) {
+        if (pads[i].device == device) return;
+        if (!slot && !pads[i].device) slot = i;
     }
     if (!slot) return;
     Pad *pad = &pads[slot];
@@ -322,20 +317,20 @@ static void connected(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef d
     if (model == DS4 || model == PS3)
         IOHIDDeviceRegisterInputReportCallback(device, pad->report, sizeof(pad->report),
                                                sony_input, pad);
-    if (direct) pair_physical();
+    pair_physical();
     LOG("[OC2Native] %s X=%d Y=%d A=%d\n", name,
             !!pad->axes[0], !!pad->axes[1], !!pad->buttons[16]);
 }
 
-static CFDictionaryRef device_match(int device_usage, int physical) {
+static CFDictionaryRef device_match(int device_usage) {
     int desktop = kHIDPage_GenericDesktop;
     CFNumberRef usage = CFNumberCreate(NULL, kCFNumberIntType, &device_usage);
     CFNumberRef page = CFNumberCreate(NULL, kCFNumberIntType, &desktop);
-    const void *keys[] = {CFSTR(kIOHIDTransportKey), CFSTR(kIOHIDDeviceUsageKey),
+    const void *keys[] = {CFSTR(kIOHIDDeviceUsageKey),
                           CFSTR(kIOHIDDeviceUsagePageKey)};
-    const void *values[] = {CFSTR("Virtual"), usage, page};
-    CFDictionaryRef match = CFDictionaryCreate(NULL, keys + physical, values + physical,
-        3 - physical, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    const void *values[] = {usage, page};
+    CFDictionaryRef match = CFDictionaryCreate(NULL, keys, values,
+        2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFRelease(usage);
     CFRelease(page);
     return match;
@@ -345,21 +340,16 @@ static void start(void) {
     static int attempted;
     if (attempted) return;
     attempted = 1;
-    LOG("[OC2Native] %s stick and button snapshots enabled\n",
-            direct ? "physical" : "virtual");
+    LOG("[OC2Native] physical stick and button snapshots enabled\n");
     manager = IOHIDManagerCreate(NULL, 0);
     if (!manager) return;
-    CFDictionaryRef gamepad = device_match(kHIDUsage_GD_GamePad, direct);
-    if (direct) {
-        CFDictionaryRef joystick = device_match(kHIDUsage_GD_Joystick, 1);
-        const void *matches[] = {gamepad, joystick};
-        CFArrayRef filters = CFArrayCreate(NULL, matches, 2, &kCFTypeArrayCallBacks);
-        IOHIDManagerSetDeviceMatchingMultiple(manager, filters);
-        CFRelease(filters);
-        CFRelease(joystick);
-    } else {
-        IOHIDManagerSetDeviceMatching(manager, gamepad);
-    }
+    CFDictionaryRef gamepad = device_match(kHIDUsage_GD_GamePad);
+    CFDictionaryRef joystick = device_match(kHIDUsage_GD_Joystick);
+    const void *matches[] = {gamepad, joystick};
+    CFArrayRef filters = CFArrayCreate(NULL, matches, 2, &kCFTypeArrayCallBacks);
+    IOHIDManagerSetDeviceMatchingMultiple(manager, filters);
+    CFRelease(filters);
+    CFRelease(joystick);
     CFRelease(gamepad);
     IOHIDManagerRegisterDeviceMatchingCallback(manager, connected, NULL);
     IOHIDManagerRegisterDeviceRemovalCallback(manager, removed, NULL);
@@ -374,19 +364,6 @@ static void start(void) {
     }
 }
 
-// Bind a Unity joystick ID to the Steam product suffix, never enumeration order.
-int oc_bind(int id, const char *name) {
-    if (id < 1 || id > UNITY_IDS) return 0;
-    int slot = name && !strncmp(name, "Microsoft ", 10) ? slot_number(name + 10) : 0;
-    slots[id] = slot;
-    if (slot) {
-        start();
-        LOG("[OC2Native] Unity %d -> GamePad-%d\n", id, slot);
-    }
-    return slot != 0;
-}
-
-// This entry point is used only by the optional physical-device patch.
 // Unity may prefix the Xbox product with a vendor name or a replacement glyph.
 int oc_direct(int id, const char *name) {
     if (id < 1 || id > UNITY_IDS) return 0;
@@ -398,7 +375,6 @@ int oc_direct(int id, const char *name) {
         if (home && snprintf(path,sizeof(path),"%s/Library/Application Support/OC2Native/profiles.plist",home)<sizeof(path))
             load_profiles(path);
     }
-    direct = 1;
     assigned[id] = NONE;
     if (name && strstr(name, "Microsoft Corporation Controller")) assigned[id] = XBOX;
     if (name && strstr(name, "DUALSHOCK 4 Wireless Controller")) assigned[id] = DS4;
@@ -535,13 +511,13 @@ void oc_move(int key, float x, float z, int suppressed) {
 
 float oc_read(int id, int index, int button) {
     if (id < 1 || id > UNITY_IDS || index < 0) return UNAVAILABLE;
-    if (!slots[id]) return direct && assigned[id] ? 0 : UNAVAILABLE;
+    if (!slots[id]) return assigned[id] ? 0 : UNAVAILABLE;
     Pad *pad = &pads[slots[id]];
     if (!pad->device) return UNAVAILABLE;
     if (button) {
         if (index < BUTTONS && pad->profile && pad->model<CUSTOM)
             index=pad->profile->buttons[index];
-        if (index >= BUTTONS || (!pad->buttons[index] && !pad->report_id)) return direct ? 0 : UNAVAILABLE;
+        if (index >= BUTTONS || (!pad->buttons[index] && !pad->report_id)) return 0;
         int pressed = pad->have_snapshot ? !!(pad->down & (1u << index)) : pad->button[index];
         if (index == 16 && pressed && !pad->logged_read) {
             LOG("[OC2Native] GamePad-%d A read by InControl (Unity %d)\n",
@@ -550,11 +526,11 @@ float oc_read(int id, int index, int button) {
         }
         return pressed;
     }
-    if (index >= AXES || (!pad->axes[index] && !pad->report_id)) return direct ? 0 : UNAVAILABLE;
+    if (index >= AXES || (!pad->axes[index] && !pad->report_id)) return 0;
     float value = index < 4 && pad->have_snapshot ? pad->stick[index] : pad->axis[index];
     // Physical Xbox sticks report positive Y upwards. The Mac profile
     // expects negative Y upwards. Steam and DualShock already use that sign.
-    if (direct && pad->model == XBOX && (index == 1 || index == 3) && value != UNAVAILABLE)
+    if (pad->model == XBOX && (index == 1 || index == 3) && value != UNAVAILABLE)
         value = -value;
     return calibrated(pad->profile,index,value);
 }

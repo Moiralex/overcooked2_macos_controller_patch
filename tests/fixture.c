@@ -1,7 +1,7 @@
 // Test-only P/Invoke target. No HID or Unity runtime needed.
 #include <string.h>
-int oc_bind(int id, const char *name) {
-    return id == 2 && !strcmp(name, "Microsoft GamePad-1");
+int oc_direct(int id, const char *name) {
+    return id == 2 && !strcmp(name, " DUALSHOCK 4 Wireless Controller");
 }
 float oc_read(int id, int index, int button) {
     if (id == 2 && index == 0) return button ? 1 : -0.625f;

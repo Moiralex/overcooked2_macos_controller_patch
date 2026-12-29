@@ -1,12 +1,12 @@
 #!/bin/bash
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 app="$PWD/build/Overcooked2.app"
-bundle="$PWD/build/v9/Overcooked Controller Setup.app"
+bundle="$PWD/build/Overcooked Controller Setup.app"
 res="$bundle/Contents/Resources"
 dll="$app/Contents/Resources/Data/Managed/Assembly-CSharp.dll"
 test ! -L "$app"
-test -f "$dll.bak"
+test -f build/tests/stock.dll
 codesign --verify --deep --strict "$bundle"
 backend() {
     "$res/runtime/bin/python3.11" -BESs "$res/patch.py" --app "$app" "$@"
@@ -15,22 +15,19 @@ check_title() {
     "$bundle/Contents/MacOS/Setup" --inspect "$app" | grep -F "$1"
 }
 backend restore
-cmp "$dll" "$dll.bak"
+cmp "$dll" build/tests/stock.dll
 check_title 'Original game'
-backend install --direct
+backend install
 check_title 'Patched · Physical controllers'
 backend inspect | grep '"diagnostics": false'
-sh smoke.sh "$app" >build/quiet.log 2>&1
-if grep -F '[OC2Native]' build/quiet.log; then exit 1; fi
-backend install --direct --diagnostics
+sh tests/smoke.sh "$app" >build/tests/quiet.log 2>&1
+if grep -F '[OC2Native]' build/tests/quiet.log; then exit 1; fi
+backend install --diagnostics
 backend inspect | grep '"diagnostics": true'
-sh smoke.sh "$app" >build/debug.log 2>&1
-grep -F '[OC2Native] chef=' build/debug.log
-backend install
-check_title 'Patched · Steam Input'
-sh smoke.sh "$app"
+sh tests/smoke.sh "$app" >build/tests/debug.log 2>&1
+grep -F '[OC2Native] chef=' build/tests/debug.log
 backend restore
-cmp "$dll" "$dll.bak"
-backend install --direct
+cmp "$dll" build/tests/stock.dll
+backend install
 backend inspect | grep '"diagnostics": false'
 check_title 'Patched · Physical controllers'

@@ -27,7 +27,7 @@ enum Backend {
         let process=Process(), pipe=Pipe()
         process.executableURL=root.appendingPathComponent("runtime/bin/python3.11")
         process.arguments=["-BESs",root.appendingPathComponent("patch.py").path,action,"--app",path]
-            + ["--direct"] + (logs ? ["--diagnostics"] : [])
+            + (logs ? ["--diagnostics"] : [])
         process.standardOutput=pipe
         process.standardError=pipe
         try process.run()

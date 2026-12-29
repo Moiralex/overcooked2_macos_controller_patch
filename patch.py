@@ -3,7 +3,6 @@ import argparse
 import hashlib
 import json
 import struct
-import legacy
 import os
 from pathlib import Path
 import shutil
@@ -17,11 +16,9 @@ BUILD = ROOT / 'build'
 APP = Path.home() / 'Library/Application Support/Steam/steamapps/common/Overcooked! 2/Overcooked2.app'
 DLL = Path('Contents/Resources/Data/Managed/Assembly-CSharp.dll')
 PLUGIN = 'libOC2Native.dylib'
-KNOWN = {
-    assembly.BASE: 'original',
-    '19e71543739f9d91688a929000ac9a5126c959de3f64772c8342092d118005be': 'legacy',
-    '0a5b2c9e26fe4f72c8d6dfd595cc9a298c6a6cdb453d06039b270931df5771c6': 'diagnostic',
-}
+# Fingerprints for restoring the pre-metadata installation and its original.
+PREVIOUS_PATCH = '5d9b979cf2aaa46490c7edb2a85d63e8f565bb69db090ccdf89751f4a7af7bab'
+PREVIOUS_ORIGINAL = '8d548c632f48b07883e4e9861ddb834588f6edca9ff56920316daf5e33647159'
 
 
 def digest(data):
@@ -51,23 +48,14 @@ def identify(app, data):
                 data != stamped(original,plugin,direct,diagnostics)):
             raise ValueError('Patch or matching backup has changed.')
         return ('direct' if direct else 'native'), original, bool(diagnostics), False
-    known = KNOWN.get(digest(data))
-    if known == 'original':
-        return known, data, False, False
-    if not known and b'.ocinput' not in data[:4096]:
-        # A Steam update takes priority over every older backup.
-        assembly.patch(data,plugin,direct=True)
-        return 'original', data, False, False
-    original = dll.with_suffix('.dll.bak').read_bytes()
-    if digest(original) != assembly.BASE:
-        raise ValueError('Missing verified legacy backup.')
-    if known:
-        return known, original, known == 'diagnostic', True
-    for path in (plugin, BUILD / PLUGIN):
-        for name, refresh, direct in [('direct',True,True),('native',True,False),('native-v1',False,False)]:
-            if data == legacy.patch(original,path,refresh,direct):
-                return name, original, refresh, True
-    raise ValueError('Unrecognized patch. Refusing to overwrite.')
+    if digest(data) == PREVIOUS_PATCH:
+        original = dll.with_suffix('.dll.bak').read_bytes()
+        if digest(original) != PREVIOUS_ORIGINAL:
+            raise ValueError('Missing verified original game backup.')
+        return 'direct', original, True, True
+    # Always validate the current game independently of older backups.
+    assembly.patch(data,plugin)
+    return 'original', data, False, False
 
 
 def stock(app):
@@ -125,10 +113,10 @@ def compile_plugin(path, diagnostics=False):
         return
     subprocess.run(['clang', f'-DDIAGNOSTICS={int(diagnostics)}', '-arch', 'x86_64', '-Wall', '-Werror', '-dynamiclib',
                     '-framework', 'CoreFoundation', '-framework', 'IOKit',
-                    str(ROOT / 'native.c'), '-o', str(path)], check=True)
+                    str(ROOT / 'native' / 'native.c'), '-o', str(path)], check=True)
 
 
-def apply(app, restore, direct=False, diagnostics=False):
+def apply(app, restore, *, diagnostics=False):
     dll, plugin, marker = check_files(app)
     before = dll.read_bytes()
     current, original, _, _ = identify(app,before)
@@ -139,7 +127,7 @@ def apply(app, restore, direct=False, diagnostics=False):
     if restore:
         changes = [(dll,original),(plugin,None),(marker,None)]
     else:
-        patched = stamped(original,plugin,direct,diagnostics)
+        patched = stamped(original,plugin,True,diagnostics)
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / PLUGIN
             if diagnostics:
@@ -152,10 +140,6 @@ def apply(app, restore, direct=False, diagnostics=False):
             raise ValueError('Damaged build backup. Refusing to replace it.')
         if not backup.exists():
             replace(backup,original,0o644)
-        # Keep the original v6 tools usable for the original game build.
-        old = dll.with_suffix('.dll.bak')
-        if digest(original)==assembly.BASE and not old.exists():
-            replace(old,original,0o644)
         changes = [(plugin,payload),(marker,digest(payload).encode()),(dll,patched)]
     closed(app)
     check_files(app)
@@ -185,7 +169,7 @@ def apply(app, restore, direct=False, diagnostics=False):
     print('Original game restored and verified.' if restore else 'Patch installed and verified.')
 
 
-def build(app, direct=False, diagnostics=False):
+def build(app, *, diagnostics=False):
     original = stock(app)
     BUILD.mkdir(exist_ok=True)
     target = BUILD / 'Overcooked2.app'
@@ -196,16 +180,15 @@ def build(app, direct=False, diagnostics=False):
             copy = Path(tmp) / target.name
             subprocess.run(['cp', '-cR', str(app), str(copy)], check=True)
             replace(copy / DLL, original)
-            replace((copy / DLL).with_suffix('.dll.bak'), original)
             copy.rename(target)
-    apply(target, False, direct, diagnostics)
+    apply(target, False, diagnostics=diagnostics)
 
 
-def launch(app, direct=False, diagnostics=False):
+def launch(app, *, diagnostics=False):
     if app != APP.resolve():
         raise ValueError('Steam launch requires the default Steam installation.')
-    apply(app, False, direct, diagnostics)
-    print('Native patch installed. Use Restore.command to remove it.')
+    apply(app, False, diagnostics=diagnostics)
+    print('Native patch installed. Run python3 patch.py restore to remove it.')
     subprocess.run(['/usr/bin/open', 'steam://rungameid/728880'], check=True)
 
 
@@ -213,7 +196,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['build', 'install', 'restore', 'status', 'launch', 'inspect'])
     parser.add_argument('--app', type=Path, default=APP)
-    parser.add_argument('--direct', action='store_true', help='Read supported physical USB and Bluetooth controllers.')
     parser.add_argument("--diagnostics",action="store_true")
     args = parser.parse_args()
     app = args.app.expanduser().resolve()
@@ -221,13 +203,13 @@ def main():
         if args.action == 'inspect':
             print(json.dumps(inspect(app)))
         elif args.action == 'launch':
-            launch(app, args.direct, args.diagnostics)
+            launch(app, diagnostics=args.diagnostics)
         elif args.action == 'status':
             print(f'{app}: {mode(app, (app / DLL).read_bytes())}')
         elif args.action == 'build':
-            build(app, args.direct, args.diagnostics)
+            build(app, diagnostics=args.diagnostics)
         else:
-            apply(app, args.action == 'restore', args.direct, args.diagnostics)
+            apply(app, args.action == 'restore', diagnostics=args.diagnostics)
     except (struct.error, IndexError, OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
 

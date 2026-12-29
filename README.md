@@ -2,7 +2,7 @@
 
 ## Install or restore
 
-1. Quit Overcooked! 2 and open **build/v9/Overcooked Controller Setup.app**.
+1. Quit Overcooked! 2 and open **build/Overcooked Controller Setup.app**.
    The local package targets Apple Silicon on macOS 26 with Rosetta for the
    x86_64 game. It includes its Python runtime and prebuilt input libraries.
 2. Open **Game Location** to see the current path. **Choose Location…**
@@ -37,7 +37,7 @@ Turn diagnostics off and apply again after collecting logs.
 The two USB joysticks use a different HID device class from the original pair.
 The PS3 parser uses the [SDL PS3 HID report layout](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_ps3.c).
 The 2In1 layout uses the Piranha mapping recorded by Steam on this Mac.
-All four models worked together in live gameplay on v6.
+All four models have been tested together in live gameplay.
 
 The defaults remain active until you save overrides. In **Controllers**,
 select a model, release the sticks and choose **Capture neutral position**.
@@ -56,10 +56,8 @@ SDL numbering is approximated from sorted HID usages. Verify the result
 before saving. Vendor protocols, unusual hats, split axes and devices
 invisible to Unity may require additional code.
 
-Physical mode ignores Steam virtual duplicates. If Steam holds a controller,
-try disabling Steam Input for this game. The older virtual mode is still
-available from Launch.command. The GUI can switch existing virtual installs
-to physical input or restore the original game.
+The patch reads physical controllers and ignores Steam virtual duplicates.
+If Steam holds a controller, try disabling Steam Input for this game.
 
 The home screen reads the banner and logo from the local Steam library
 cache for game 728880. If unavailable, it displays a gradient and title.
@@ -72,7 +70,8 @@ the InControl types, methods, signatures, field references and profile
 literals, checks the expected input code, and appends the native bridge.
 It redirects detection, axis reads, button reads and per-device updates.
 The optional fifth hook observes movement only with diagnostics enabled.
-The v6 writer is retained to recognize exact older patches.
+A fingerprint check supports upgrading or restoring the previously installed
+patch using its verified original backup.
 
 Each new installation keeps the original in the Managed folder as
 `oc2-original-<SHA256>.dll.bak`. The patched DLL records the matching hash,
@@ -84,12 +83,11 @@ use Steam’s game file verification to recover the distributed DLL.
 
 ## Development
 
-The CLI requires Python 3.9+ and Apple command line tools. Direct.command
-and Launch.command install and launch physical and Steam modes respectively.
-Restore.command restores stock. For installation without launching, run
-`python3 patch.py install --direct`. Add `--diagnostics` to opt in. Use
-`python3 patch.py inspect` for JSON status. Select a different game with
-`--app /path/to/Overcooked2.app`.
+The CLI requires Python 3.9+ and Apple command line tools. Run
+`python3 patch.py install` to patch, `python3 patch.py restore` to revert
+or `python3 patch.py launch` to patch and launch through Steam. Add
+`--diagnostics` to opt in. Use `python3 patch.py inspect` for JSON status.
+Select a different game location with `--app /path/to/Overcooked2.app`.
 
 Build and test from this directory on the development Mac with the game
 closed. The package script uses Homebrew Python 3.11. Override PY311 with
@@ -97,21 +95,18 @@ the framework’s Versions/3.11 directory if needed. The app is locally
 signed and generated files are excluded from Git.
 
 ```sh
-python3 patch.py build --direct
+python3 patch.py build
 ./package.sh
-python3 -m unittest -q
-./test_gui.sh
-./test_package.sh
-sh test.sh
+./test.sh
 ```
 
-The build command creates an APFS copy under build/ on first use. Tests use
-the original v6-compatible assembly as their fixture. They exercise the
-GUI model in a temporary game, switch modes and restore the separate copy,
-run patched code in the game’s Mono runtime, and simulate all four physical
-models. The package test leaves the copy in physical mode with logging off.
-LaunchCopy.command runs that copy with Steam running. It shares saves and
-preferences with the Steam installation.
+The build command creates an APFS test copy under build/ on first use.
+The package script produces `build/Overcooked Controller Setup.app`.
+The test suite checks the installer, GUI, native library and controller
+profiles. It patches and restores the separate copy, runs patched code in
+the game’s Mono runtime and simulates all four physical models. The copy
+ends up patched with logging off. It shares saves and preferences with
+the Steam installation.
 
 For a live regression, join each pad separately, check vertical direction,
 pickup, chop and dash, then hold all four sticks simultaneously. Check for

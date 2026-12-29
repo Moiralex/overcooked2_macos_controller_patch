@@ -36,16 +36,14 @@ int main(int argc, char **argv) {
         if (i>=2) assert(mono_compile_method(method));
         fprintf(stderr,"Loaded %s\n",mono_method_get_name(method));
     }
-    P bind = mono_class_get_method_from_name(klass,"oc_bind",2);
-    int direct = !bind;
-    if (direct) bind = mono_class_get_method_from_name(klass,"oc_direct",2);
+    P bind = mono_class_get_method_from_name(klass,"oc_direct",2);
     P read = mono_class_get_method_from_name(klass,"oc_read",3);
     assert(bind && read);
     int id=2, axis=0, button=0;
-    P args[]={&id,mono_string_new(domain,direct ? " DUALSHOCK 4 Wireless Controller" : "Microsoft GamePad-1")},exc=NULL;
+    P args[]={&id,mono_string_new(domain," DUALSHOCK 4 Wireless Controller")},exc=NULL;
     P result=mono_runtime_invoke(bind,NULL,args,&exc);
     assert(!exc && result && *(int*)mono_object_unbox(result)==1);
-    args[1]=mono_string_new(domain,direct ? "Microsoft GamePad-1" : "Wireless Controller");
+    args[1]=mono_string_new(domain,"Microsoft GamePad-1");
     result=mono_runtime_invoke(bind,NULL,args,&exc);
     assert(!exc && result && *(int*)mono_object_unbox(result)==0);
     id = 0;
@@ -92,8 +90,8 @@ int main(int argc, char **argv) {
         P manager = mono_object_new(domain,mono_method_get_class(detect));
         id = 2;
         mono_runtime_invoke(detect,manager,args,&exc);
-        assert(!exc); // a physical pad must return before accessing manager state
-        puts("Physical device ignored");
+        assert(!exc); // a virtual pad must return before accessing manager state
+        puts("Virtual duplicate ignored");
         P setter = mono_get_method(image,0x6000000+4002,NULL);
         P device = mono_object_new(domain,mono_method_get_class(setter));
         P setter_args[] = {&id}, source_args[] = {device};
