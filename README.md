@@ -142,10 +142,10 @@ Repeat these checks after changes to input handling or the patcher.
    `~/Library/Logs/Unity/Player.log` for model names, four distinct slot
    assignments, button presses and the movement counters described above.
 
-## Future work — reusable Mono patching
+## Future work for Overcooked! 2 on macOS
 
-Explore discovering InControl methods by type,
-name and signature instead of fixed offsets. Validate the original method
-bodies before modifying them and refuse ambiguous matches. Keep the HID
-reader independent of game-specific patches. Use this verified build as
-the first regression fixture, then test other Mono builds individually.
+- Discover InControl methods by type, name and signature across Overcooked! 2
+  updates. Validate method bodies and reject ambiguous matches.
+- Keep a separate original backup for each supported game build. Use the
+  four-controller setup confirmed on v6 as the regression test.
+- Improve controller mapping and calibration for Overcooked! 2.
