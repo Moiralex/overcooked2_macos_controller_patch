@@ -30,6 +30,14 @@ struct Profile: Codable, Equatable, Identifiable {
         }
     }
 
+    func preview(_ raw:Double, _ i:Int) -> Double {
+        let neutral=Double(center[i])/1000
+        let delta=raw-neutral
+        let scaled=delta/(delta<0 ? 1+neutral : 1-neutral)
+        let magnitude=max(0,min(1,(abs(scaled)-dead)/(1-dead)))
+        return (scaled<0) != (invert[i]==1) ? -magnitude : magnitude
+    }
+
     var valid: Bool {
         (1...65535).contains(vid) && (0...65535).contains(pid) &&
         !name.isEmpty && name.utf8.count<256 && (0...0.8).contains(dead) &&
@@ -102,6 +110,10 @@ final class Devices {
         IOHIDManagerSetDeviceMatchingMultiple(manager,matches as CFArray)
         IOHIDManagerScheduleWithRunLoop(manager,CFRunLoopGetMain(),CFRunLoopMode.commonModes.rawValue)
         IOHIDManagerOpen(manager,0)
+    }
+    deinit {
+        IOHIDManagerUnscheduleFromRunLoop(manager,CFRunLoopGetMain(),CFRunLoopMode.commonModes.rawValue)
+        IOHIDManagerClose(manager,0)
     }
     func scan() -> [Sample] {
         guard let devices=IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> else {return []}

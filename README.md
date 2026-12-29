@@ -1,14 +1,30 @@
-# Overcooked! 2 native input experiment
+# Overcooked! 2 controller setup for macOS
 
-Standalone macOS patch for a single verified Steam x86_64 build. Requires
-Python 3.9+, Apple command line tools, Steam and the original game
-or its original Assembly-CSharp.dll.bak. The old patcher is independent.
+## Install or restore
 
-## Direct physical mode (v6)
+1. Quit Overcooked! 2 and open **build/v9/Overcooked Controller Setup.app**.
+   The local package targets Apple Silicon on macOS 26 with Rosetta for the
+   x86_64 game. It includes its Python runtime and prebuilt input libraries.
+2. Check the game path. **Choose game** selects a different Overcooked2.app.
+   Use the refresh button after a Steam update.
+3. Leave **Physical controllers** selected for direct HID input. Choose
+   **Patch game** on stock or **Upgrade patch** for a recognized earlier
+   installation. A missing library offers **Repair patch**.
+4. Connect up to four gamepads and launch normally from Steam. The patch
+   stays installed until manually removed or overwritten by Steam.
+5. To undo, quit the game, choose **Restore original** and confirm. This
+   returns to the matching unmodified DLL and removes the managed plugin.
+   Saved profiles and backups are retained. Restore before moving the game
+   because Mono references the plugin by absolute path.
 
-Connect the controllers before launch, close the game and run `Direct.command`.
-This installs the physical reader and launches through Steam. It stays installed.
-The patch supports up to four physical devices with these names and IDs.
+**Enable input diagnostics** defaults to off for a new patch or upgrade.
+Change it on a patched game with **Apply changes**. When enabled, search
+`~/Library/Logs/Unity/Player.log` for `[OC2Native]`. The pad summaries
+report axis snapshots, polling failures, corrections and button presses.
+Chef summaries show movement reaching the game and its suppression flag.
+Turn diagnostics off and apply again after collecting logs.
+
+## Controllers
 
 | Model | Connection | Vendor and product | In-game join |
 |---|---|---|---|
@@ -22,130 +38,77 @@ The PS3 parser uses the [SDL PS3 HID report layout](https://github.com/libsdl-or
 The 2In1 layout uses the Piranha mapping recorded by Steam on this Mac.
 All four models worked together in live gameplay on v6.
 
-The reader filters
-out virtual pads and translates physical controls to the Xbox 360 Mac profile.
-Steam Input remapping does not apply to direct mode.
+The defaults remain active until you save overrides. In **Controllers**,
+select a model, release the sticks and choose **Capture neutral position**.
+Adjust dead zone and inversion while watching the axis previews. Remap
+buttons by choosing an Xbox-equivalent source for each action. **Save
+profile** writes to `~/Library/Application Support/OC2Native/profiles.plist`.
+Restart the game to load changes. **Reset profile** deletes the override.
+All devices sharing a vendor/product ID use the same profile.
 
-Check ~/Library/Logs/Unity/Player.log for `v6 physical`, `HID open 0x0`,
-the connected model names and nonzero physical slot assignments. A persistent slot 0
-means no physical device was paired. If Steam is holding a device, try disabling
-Steam Input just for Overcooked! 2 and relaunching with the controllers connected.
-Re-enable it when returning to the virtual mode. No Steam settings are changed
-by the scripts. Use `Launch.command` to return to v3 or `Restore.command` for stock.
+For other HID gamepads, choose the stick usages, click **Learn** and press
+each button, or enter its HID usage. Set the Unity device name if it
+differs from the product string. **Import SDL mapping** accepts a local
+`gamecontrollerdb.txt` entry for Mac OS X matching the vendor/product ID.
+It maps full stick axes, numbered buttons and standard first-hat directions.
+SDL numbering is approximated from sorted HID usages. Verify the result
+before saving. Vendor protocols, unusual hats, split axes and devices
+invisible to Unity may require additional code.
 
-To upgrade from v4 or v5, run `Direct.command` again with the game closed.
-The Xbox stick Y axes now use the sign expected by the Mac profile.
-For DualShock 4, look for `DS4 raw report=0x11` (enhanced Bluetooth) or
-`DS4 raw report=0x1` (standard) and a nonzero `rawPackets` count. The raw
-reader replaces stale generic HID values once a valid packet arrives.
-The Bluetooth layout was checked against the
-[SDL PS4 HID driver](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_ps4.c).
+Physical mode ignores Steam virtual duplicates. If Steam holds a controller,
+try disabling Steam Input for this game. The **Steam Input** option instead
+reads Steam’s virtual Microsoft GamePad-1 through -4 devices and needs Steam
+Input enabled. Physical profiles apply only to direct mode.
 
-## Steam virtual mode (v3)
+## Compatibility and recovery
 
-Close the game, enable Steam Input for Overcooked! 2 and double-click
-`Launch.command` once. It installs the native patch and starts the game
-through Steam. `TestInSteam.command` does the same thing. Both leave the patch
-installed, even if the launch fails. You can close Terminal and use Steam Play
-on future launches. Steam updates or verifying game files can overwrite it.
-To install without launching, run `python3 patch.py install`.
+The writer reads PE sections and ECMA-335 metadata at runtime. It resolves
+the InControl types, methods, signatures, field references and profile
+literals, checks the expected input code, and appends the native bridge.
+It redirects detection, axis reads, button reads and per-device updates.
+The optional fifth hook observes movement only with diagnostics enabled.
+The v6 writer is retained to recognize exact older patches.
 
-## Restore the original Steam game
+Each new installation keeps the original in the Managed folder as
+`oc2-original-<SHA256>.dll.bak`. The patched DLL records the matching hash,
+mode and diagnostics flag. Restore verifies both the backup and regenerated
+patch. A new Steam DLL is evaluated independently. Incompatible layouts,
+ambiguous methods and altered backups stop installation. Compatibility
+with every future build cannot be guaranteed. If the backup is missing,
+use Steam’s game file verification to recover the distributed DLL.
 
-Quit Overcooked. Double-click `Restore.command` or run `python3 patch.py restore`.
-This targets the Steam installation and verifies the stock DLL against the
-original SHA-256 in assembly.py. It removes the native plugin installed by this
-tool and retains the original backup. The original game may list Steam pads
-as unknown again. The test copy under build/ is separate.
+## Development
 
-## Try it without changing Steam files
+The CLI requires Python 3.9+ and Apple command line tools. Direct.command
+and Launch.command install and launch physical and Steam modes respectively.
+Restore.command restores stock. For installation without launching, run
+`python3 patch.py install --direct`. Add `--diagnostics` to opt in. Use
+`python3 patch.py inspect` for JSON status. Select a different game with
+`--app /path/to/Overcooked2.app`.
 
-1. Run `python3 patch.py build` from this folder. This creates a separate
-   app using macOS copy-on-write cloning on APFS. Keep the copy in place
-   because its DLL references an absolute library path.
-2. Run `sh test.sh` for native routing tests and the bundled Mono integration
-   tests. Simulated readings do not verify real HID access.
-3. With Steam running and the original game closed, double-click
-   `LaunchCopy.command`. Leave Terminal open. Check build/Player.log and
-   build/launch.log for startup errors and lines containing [OC2Native].
-   A normal Steam Play launch targets the installed game instead. Steam
-   may apply different controller settings to a separately launched copy.
-4. Verify that each expected GamePad has an X and Y axis and its own Unity
-   assignment. Test one pad first, then two, holding one stick steady while
-   the other pad stays idle. Repeat with the controllers reversed.
+Build and test from this directory on the development Mac with the game
+closed. The package script uses Homebrew Python 3.11. Override PY311 with
+the framework’s Versions/3.11 directory if needed. The app is locally
+signed and generated files are excluded from Git.
 
-The test copy shares game preferences and saves with the installed game.
-To revert the test copy itself, run
-`python3 patch.py restore --app build/Overcooked2.app`.
+```sh
+python3 patch.py build --direct
+./package.sh
+python3 -m unittest -q
+./test_gui.sh
+./test_package.sh
+sh test.sh
+```
 
-## Installation details
+The build command creates an APFS copy under build/ on first use. Tests use
+the original v6-compatible assembly as their fixture. They exercise the
+GUI model in a temporary game, switch modes and restore the separate copy,
+run patched code in the game’s Mono runtime, and simulate all four physical
+models. The package test leaves the copy in physical mode with logging off.
+LaunchCopy.command runs that copy with Steam running. It shares saves and
+preferences with the Steam installation.
 
-With the game closed, `python3 patch.py install` builds directly from the
-verified stock DLL and installs the native plugin. Use `python3 patch.py status`
-to check the installed mode. The restore command always returns to stock.
-Use `--app /path/to/Overcooked2.app` for a non-default Steam library.
-Restore before moving the game or changing versions.
-
-## How it works
-
-Both modes add a managed bridge and hook four InControl methods and observe chef movement.
-In virtual mode DetectJoystickDevice accepts Microsoft GamePad-1 through -4 and records
-the actual Steam suffix for each Unity ID. Physical joystick duplicates
-are skipped. Unity's keyboard path is separate. UnityAnalogSource.GetValue
-and UnityButtonSource.GetState ask a native x86_64 plugin for the matching
-input. It listens for virtual HID gamepads on the main run loop and caches
-each device independently. UnityInputDevice.Update refreshes both sticks
-from macOS once per input update. All directional reads share that snapshot.
-A failed read retains the last event. Missing devices or unsupported controls use
-the original Unity read. An HID open error means native polling is unavailable.
-The Steam Xbox HID descriptor on this Mac defines the button translation.
-Other layouts and hot-plug behavior still need live testing.
-
-Only the original build fingerprint is accepted as patch input. Binary offsets
-and metadata tokens are specific to it. Do not change the hash to force another
-build. Generated libraries, managed assemblies and game assets stay out of Git.
-
-## Diagnosing a stop while holding right
-
-Hold both sticks right in a clear lane and keep holding for three seconds
-after a stop. The Steam launch writes per-second summaries in Unity's
-Player.log. Search for [OC2Native]. The pad lines count updates with raw X
-above 0.7, center readings, corrections relative to events, and failed polls.
-The chef lines count movement steps at the entrance to Update_MovementSuppression,
-including the incoming X/Z and the suppression flag from the previous step.
-Chef identifiers are instance hashes, not pad numbers. Compare proportions
-within each line, since movement steps and device ticks can run at different
-rates. A held input at both stages points to later movement or physics logic.
-
-## Updating from the first native version
-
-Quit the game and run `Launch.command` again after updating the patcher.
-Steam Play keeps using the previously installed build. Check for
-`Verified native v3 Steam virtual patch` in Terminal and
-`[OC2Native] v3 stick and button snapshots enabled` in Unity's Player.log.
-The reader polls button states once per update and also retains a press that
-begins and ends between updates for a single tick. The per-pad summaries
-include press counts, short taps and button corrections from polling.
-
-## Four-player regression test
-
-The user confirmed that all four controllers worked simultaneously on v6.
-Repeat these checks after changes to input handling or the patcher.
-
-1. Connect all four pads, quit Overcooked and run `./Direct.command`.
-   Confirm Terminal says `Verified native v6 direct physical patch`.
-2. Join one pad at a time using the buttons above. Check that each controls
-   one chef. Test up and down, pickup, chop and dash individually.
-3. Move all four at once. If a chef stops unexpectedly, keep holding the
-   direction for five seconds. Note the controller and approximate time.
-4. Before relaunching, inspect `[OC2Native]` lines in
-   `~/Library/Logs/Unity/Player.log` for model names, four distinct slot
-   assignments, button presses and the movement counters described above.
-
-## Future work for Overcooked! 2 on macOS
-
-- Discover InControl methods by type, name and signature across Overcooked! 2
-  updates. Validate method bodies and reject ambiguous matches.
-- Keep a separate original backup for each supported game build. Use the
-  four-controller setup confirmed on v6 as the regression test.
-- Improve controller mapping and calibration for Overcooked! 2.
+For a live regression, join each pad separately, check vertical direction,
+pickup, chop and dash, then hold all four sticks simultaneously. Check for
+freezes, lost presses and input crossing between players. Automated tests
+cannot verify real Bluetooth or USB behavior.

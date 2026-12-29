@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 app="$PWD/build/Overcooked2.app"
-bundle="$PWD/build/Overcooked Controller Setup.app"
+bundle="$PWD/build/v9/Overcooked Controller Setup.app"
 res="$bundle/Contents/Resources"
 dll="$app/Contents/Resources/Data/Managed/Assembly-CSharp.dll"
 test ! -L "$app"

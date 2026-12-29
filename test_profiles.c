@@ -7,6 +7,7 @@ int main(int argc, char **argv) {
     assert(profile_count==2);
     assert(oc_direct(2,"Test Pad"));
     assert(assigned[2]==CUSTOM);
+    assert(oc_direct(2,"Vendor Test Pad"));
     assert(!oc_direct(3,"Microsoft GamePad-1"));
     Profile *custom=lookup(0x1234,0x5678);
     assert(custom && custom->axes[0]==49 && custom->buttons[16]==4 && custom->invert[1]);

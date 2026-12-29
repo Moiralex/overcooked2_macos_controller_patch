@@ -409,7 +409,10 @@ int oc_direct(int id, const char *name) {
         while (*name==' ') name++;
         for (int i=0;i<profile_count;i++) {
             Profile *p=&profiles[i];
-            if (strcmp(name,p->name)) continue;
+            // Unity can prepend the manufacturer's name to the HID product.
+            size_t length=strlen(name), suffix=strlen(p->name);
+            if (length<suffix || strcmp(name+length-suffix,p->name) ||
+                (length>suffix && name[length-suffix-1]!=' ')) continue;
             enum Model known=physical_model(p->vid,p->pid);
             assigned[id]=known ? known : CUSTOM+i;
             break;
@@ -491,6 +494,7 @@ void oc_tick(int id) {
     Pad *pad = &pads[slots[id]];
     if (!pad->device) return;
     snapshot(pad, poll_axis, poll_button);
+    if (!DIAGNOSTICS) return;
     float x = pad->stick[0], y = pad->stick[1];
     ++pad->frames;
     pad->held_right += x > 0.7f;

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-app="build/Overcooked Controller Setup.app"
+app="build/v9/Overcooked Controller Setup.app"
 contents="$app/Contents"
 res="$contents/Resources"
 py="${PY311:-/opt/homebrew/opt/python@3.11/Frameworks/Python.framework/Versions/3.11}"
@@ -10,6 +10,10 @@ runtime="$res/runtime"
 dyn="$runtime/lib/python3.11/lib-dynload"
 test -f "$py/Python"
 mkdir -p build
+if [[ -f "$contents/MacOS/Setup" ]] && /usr/sbin/lsof -t "$contents/MacOS/Setup" >/dev/null; then
+    echo "Quit Controller Setup before rebuilding."
+    exit 1
+fi
 rm -rf "$app"
 mkdir -p "$contents/MacOS" "$res"/{release,debug} "$runtime/bin" "$dyn"
 cp patch.py assembly.py legacy.py cli_image.py "$res"
@@ -36,4 +40,6 @@ cp Info.plist "$contents"
 swiftc -parse-as-library -swift-version 5 -module-cache-path build/ModuleCache Profile.swift Setup.swift -o "$contents/MacOS/Setup"
 codesign -fs - "$app"
 codesign --verify --deep --strict "$app"
-"$contents/MacOS/Setup" --inspect "$PWD/build/Overcooked2.app"
+if [[ -d build/Overcooked2.app ]]; then
+    "$contents/MacOS/Setup" --inspect "$PWD/build/Overcooked2.app"
+fi

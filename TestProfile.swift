@@ -12,6 +12,9 @@ import Foundation
         xbox.center[0]=100
         xbox.invert[0]=1
         xbox.buttons[16]=17
+        precondition(xbox.preview(0.15,0)==0 && xbox.preview(1,0) == -1 && xbox.preview(-1,0)==1)
+        let count=Devices().scan().count
+        print("Physical HID devices detected: \(count)")
         try Profile.save([custom,xbox],to:file)
         let loaded=try Profile.load(file)
         precondition(loaded==[custom,xbox])

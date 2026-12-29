@@ -9,7 +9,10 @@ managed="$app/Contents/Resources/Data/Managed"
 python3 - "$managed/Assembly-CSharp.dll.bak" <<'PY'
 from pathlib import Path
 import assembly, sys
+from cli_image import Image
 source = Path(sys.argv[1]).read_bytes()
+# Use a relocated metadata stream to exercise the new writer in real Mono.
+source = Image(source).emit(b'.update')
 Path('build/test.dll').write_bytes(assembly.patch(source, Path('build/fixture.dylib').resolve()))
 PY
 sh smoke.sh "$app"

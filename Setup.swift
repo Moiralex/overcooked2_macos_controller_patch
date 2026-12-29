@@ -134,7 +134,9 @@ struct GamePanel:View {
             } else {
                 Text("Choose the Overcooked! 2 application or refresh after a Steam update.")
             }
-            if !game.problem.isEmpty { Text(game.problem).foregroundStyle(.red).textSelection(.enabled) }
+            if !game.problem.isEmpty {
+                ScrollView { Text(game.problem).foregroundStyle(.red).textSelection(.enabled) }
+            }
             else { Text(game.message).foregroundStyle(.secondary) }
             Spacer(minLength:0)
         }.padding(24).disabled(game.busy)
@@ -237,19 +239,20 @@ struct Controllers:View {
                         ForEach(5..<20,id:\.self) { i in buttonRow(i) }
                     }.padding(.trailing,10)
                 }
-                Text(note).font(.callout)
                 HStack {
                     Button("Reset profile"){save(true)}
                     Spacer()
                     Button("Save profile"){save()}.buttonStyle(.borderedProminent).disabled(!draft.valid)
                 }
             }
+            Text(note).font(.callout)
         }.padding(20)
         .onAppear {
             reader=Devices()
             do {saved=try Profile.load()} catch {note=error.localizedDescription}
             scan()
         }
+        .onDisappear { reader=nil; learning=nil }
         .onReceive(Timer.publish(every:0.12,on:.main,in:.common).autoconnect()) {_ in scan()}
     }
     func axisRow(_ i:Int) -> some View {
@@ -260,7 +263,7 @@ struct Controllers:View {
                     ForEach(48..<57,id:\.self) { n in Text(usageNames[n-48]).tag(n) }
                 }.labelsHidden().frame(width:88)
             }
-            let v=sample?.value(draft,i)
+            let v=sample?.value(draft,i).map{draft.preview($0,i)}
             ProgressView(value:((v ?? 0)+1)/2)
             Text(v.map{String(format:"%+.2f",$0)} ?? "—").monospacedDigit().frame(width:50)
             Toggle("Invert",isOn:Binding(get:{draft.invert[i]==1},set:{draft.invert[i]=$0 ? 1 : 0}))
