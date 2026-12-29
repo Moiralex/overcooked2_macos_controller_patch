@@ -1,158 +1,147 @@
-"""Build-specific ECMA-335 edits for the original Overcooked! 2 macOS DLL."""
-import hashlib
-from struct import pack, pack_into, unpack_from
+"""Resolve Overcooked's managed input hooks by type, signature and IL."""
+from struct import pack
+import legacy
+from cli_image import Image, blob, compact, require
 
-BASE = '8d548c632f48b07883e4e9861ddb834588f6edca9ff56920316daf5e33647159'
-MD = 0x12857c
-SECTION = 0x29e000  # next 8192-aligned RVA after .reloc
-METHODS = 0x16ddee - 3818 * 18
-# Metadata stream layout and row widths are fixed by the exact build fingerprint.
-WIDTH = {0:12, 1:10, 2:18, 4:10, 6:18, 8:8, 9:4, 10:12, 11:8, 12:12,
-         14:10, 15:8, 17:4, 18:4, 20:8, 21:4, 23:10, 24:6, 25:6, 26:4,
-         27:4, 28:10, 29:6, 32:28, 35:28, 41:4, 42:10, 43:6, 44:4}
+BASE = legacy.BASE
 
 
-def align(data, size=4):
-    return data + bytes(-len(data) % size)
+def token(table, rid):
+    require(0 < rid < 1 << 24, 'Invalid metadata token')
+    return pack('<I', table << 24 | rid)
 
 
-def table_rows(stream):
-    mask, = unpack_from('<Q', stream, 8)
-    ids = [i for i in range(64) if mask & (1 << i)]
-    pos = 24 + 4 * len(ids)
-    rows = {}
-    for i, count in zip(ids, unpack_from(f'<{len(ids)}I', stream, 24)):
-        end = pos + WIDTH[i] * count
-        rows[i] = bytearray(stream[pos:end])
-        pos = end
-    if any(stream[pos:]) or len(stream) - pos > 4:
-        raise ValueError('Unexpected CLI table layout')
-    return rows
+def unique(matches, name):
+    hits = list(matches)
+    require(len(hits) == 1, f'Expected one {name}, found {len(hits)}')
+    return hits[0]
 
 
-def add(heap, data):
-    offset = len(heap)
-    heap.extend(data)
-    return offset
+class Game(Image):
+    def __init__(self, data):
+        super().__init__(data)
+        require(self.count(32) == 1 and self.string(self.row(32,1)[7]) == 'Assembly-CSharp',
+                'Unexpected assembly')
+        self.types = {}
+        for table in (1, 2):
+            for rid in range(1, self.count(table)+1):
+                _, name, ns, *_ = self.row(table, rid)
+                full = (self.string(ns)+'.' if ns else '') + self.string(name)
+                self.types.setdefault((table,full), []).append(rid)
+        require((2,'OC2Native') not in self.types and
+                all(s[0] != b'.ocinput' for s in self.sections), 'Already patched')
+        self.type_id('ClientPlayerControlsImpl_Default')
+
+    def type_id(self, name, table=2):
+        return unique(self.types.get((table,name), []), name)
+
+    def member(self, owner, name, signature, table=6):
+        if table == 10:
+            parent = self.type_id(owner,1) << 3 | 1
+            ids = (i for i in range(1,self.count(10)+1) if self.row(10,i)[0] == parent)
+            col = 1
+        else:
+            t = self.type_id(owner)
+            start = 4 if table == 4 else 5
+            end = self.row(2,t+1)[start] if t < self.count(2) else self.count(table)+1
+            ids = range(self.row(2,t)[start],end)
+            col = 1 if table == 4 else 3
+        sig = bytes.fromhex(signature) if isinstance(signature,str) else signature
+        return unique((i for i in ids if self.string(self.row(table,i)[col]) == name
+                       and blob(self.streams['#Blob'],self.row(table,i)[col+1]) == sig),
+                      owner+'.'+name)
+
+    def labels(self):
+        rid = self.member('InControl.Xbox360MacProfile','.ctor','200001')
+        code = self.body(rid)[0]
+        labels = ['Microsoft Wireless 360 Controller','Mad Catz, Inc. Mad Catz FPS Pro GamePad',
+                  'Mad Catz, Inc. MadCatz Call of Duty GamePad','©Microsoft Corporation Controller']
+        tokens = []
+        for slot, label in enumerate(labels,1):
+            old = label.encode('utf-16le')
+            heap = self.streams['#US']
+            pattern = compact(len(old)+1)+old
+            offset = heap.find(pattern)
+            require(offset > 0 and heap.count(pattern)==1, 'Unexpected Xbox profile strings')
+            needle = b'\x25'+bytes([0x16+slot])+b'\x72'+token(0x70,offset)+b'\xa2'
+            require(code.count(needle)==1, 'Unknown Xbox profile layout')
+            new = f'Microsoft GamePad-{slot}'.encode('utf-16le')+b'\0'
+            tokens.append(token(0x70,self.add('#US',compact(len(new))+new)))
+            code = code.replace(needle,needle[:3]+tokens[-1]+needle[-1:])
+        self.rewrite(rid,code)
+        return tokens[0]
+
+    def bridge(self, library, direct, diagnostics):
+        def string(s):
+            return self.add('#Strings',s.encode()+b'\0')
+        self.append(2,0x100181,string('OC2Native'),0,self.type_id('System.Object',1)<<2|1,
+                    self.count(4)+1,self.count(6)+1)
+        module = self.append(26,string(str(library)))
+        calls = [('oc_direct' if direct else 'oc_bind','000208080e'),
+                 ('oc_read','00030c080808'),('oc_tick','00010108')]
+        if diagnostics:
+            calls.append(('oc_move','000401080c0c08'))
+        refs = []
+        for name, signature in calls:
+            name = string(name)
+            sig = bytes.fromhex(signature)
+            rid = self.append(6,0,0x80,0x2096,name,self.add('#Blob',compact(len(sig))+sig),
+                              self.count(8)+1)
+            self.append(28,0x203,rid<<1|1,name,module)
+            refs.append(b'\x28'+token(6,rid))
+        return refs
+
+    def install(self, library, direct, diagnostics):
+        bind, read, tick, *move = self.bridge(library,direct,diagnostics)
+        first = self.labels()
+        device = 'InControl.UnityInputDevice'
+        getter = token(6,self.member(device,'get_JoystickId','200008'))
+        for button in (False,True):
+            kind = 'Button' if button else 'Analog'
+            owner = 'InControl.Unity'+kind+'Source'
+            sig = bytes([32,1,2 if button else 12,18])+compact(self.type_id('InControl.InputDevice')<<2)
+            rid = self.member(owner,'GetState' if button else 'GetValue',sig)
+            old = self.body(rid)[0]
+            head = (b'\x03\x75'+token(2,self.type_id(device))+b'\x6f'+getter+
+                    b'\x0a\x06\x02\x7b'+token(4,self.member(owner,kind+'Id','0608',4)))
+            key = self.member(owner,'Get'+kind+'Key','00020e0808')
+            unity = self.member('UnityEngine.Input','GetKey' if button else 'GetAxisRaw',
+                                '0001020e' if button else '00010c0e',10)
+            require(old == head+b'\x28'+token(6,key)+b'\x0b\x07\x28'+token(10,unity)+b'\x2a',
+                    'Unexpected '+kind+' reader')
+            # -2 falls through to Unity, all other values return immediately.
+            result = bytes.fromhex('2200000000fe022a') if button else b'\x2a'
+            prefix = head+bytes([22+button])+read+bytes.fromhex('2522000000c02e')
+            self.rewrite(rid,prefix+bytes([len(result)])+result+b'\x26'+old,3)
+
+        manager = device+'Manager'
+        rid = self.member(manager,'DetectJoystickDevice','200201080e')
+        old = self.body(rid)[0]
+        check = self.member(manager,'HasAttachedDeviceWithJoystickId','20010208')
+        require(b'\x28'+token(6,check) in old,'Unknown device detection logic')
+        prefix = b'\x03\x04'+bind+b'\x2d\x01\x2a'
+        if direct:
+            prefix += b'\x72'+first+b'\x10\x02'
+        self.rewrite(rid,prefix+old,3)
+        rid = self.member(device,'Update','2002010b0c')
+        old = self.body(rid)[0]
+        require(old.startswith(b'\x02\x28'+token(6,self.member(device,'get_Profile',
+                b'\x20\x00\x12'+compact(self.type_id('InControl.InputDeviceProfile')<<2)))), 'Unknown update logic')
+        self.rewrite(rid,b'\x02\x28'+getter+tick+old,3)
+        if diagnostics:
+            owner = 'ClientPlayerControlsImpl_Default'
+            vector = 'UnityEngine.Vector3'
+            sig = bytes.fromhex('2002010c11')+compact(self.type_id(vector,1)<<2|1)
+            rid = self.member(owner,'Update_MovementSuppression',sig)
+            prefix = b'\x02\x28'+token(10,self.member('System.Object','GetHashCode','200008',10))
+            for axis in ('x','z'):
+                prefix += b'\x0f\x02\x7b'+token(10,self.member(vector,axis,'060c',10))
+            prefix += b'\x02\x7b'+token(4,self.member(owner,'m_movementInputSuppressed','0602',4))
+            self.rewrite(rid,prefix+move[0]+self.body(rid)[0],4)
+        return self.emit()
 
 
-def bridge(streams, library, refresh, direct):
-    tables, strings, _, _, blobs = streams
-    rows = table_rows(tables)
-    # New static type appended after the final original type. Existing tokens
-    # keep their row IDs. The P/Invokes omit optional parameter metadata.
-    name = add(strings, b'OC2Native\0')
-    rows[2] += pack('<IIIHHH', 0x100181, name, 0, (0xb3 << 2) | 1, 14818, 17591)
-    rows[26] = bytearray(pack('<I', add(strings, str(library).encode() + b'\0')))
-    rows[28] = bytearray()
-    calls = [
-        (17591, b'oc_direct\0' if direct else b'oc_bind\0', bytes.fromhex('05 00 02 08 08 0e')),
-        (17592, b'oc_read\0', bytes.fromhex('06 00 03 0c 08 08 08')),
-    ]
-    if refresh:
-        calls.extend([
-            (17593, b'oc_tick\0', bytes.fromhex('04 00 01 01 08')),
-            (17594, b'oc_move\0', bytes.fromhex('07 00 04 01 08 0c 0c 08')),
-        ])
-    for rid, method, signature in calls:
-        name = add(strings, method)
-        # PreserveSig, public static hidebysig pinvokeimpl, cdecl ANSI.
-        rows[6] += pack('<IHHIIH', 0, 0x80, 0x2096, name, add(blobs, signature), 12887)
-        rows[28] += pack('<HHIH', 0x203, (rid << 1) | 1, name, 1)
-    return rows
-
-
-def hook(original, rows, section, rid, prefix):
-    offset = (rid - 1) * 18
-    start = unpack_from('<I', original, METHODS + offset)[0] - 7168
-    flags, stack, length, locals_token = unpack_from('<HHII', original, start)
-    if flags != 0x3013:
-        raise ValueError('Unexpected method header')
-    old = original[start+12:start+12+length]
-    code = prefix(old) + old
-    # All original branches remain relative to the unchanged original body.
-    pack_into('<I', rows[6], offset, SECTION + len(section))
-    section.extend(align(pack('<HHII', flags, max(stack, 4 if rid == 12985 else 3), len(code), locals_token) + code))
-
-
-def read_prefix(old, button):
-    # Reuse the game's joystick ID and control index getters, then oc_read.
-    # Return values in [-1,1] directly. -2 means use the original Unity path.
-    if old[11:14] != bytes.fromhex('0a0602') or len(old) != 32:
-        raise ValueError('Unexpected input reader')
-    head = old[:19] + bytes([0x17 if button else 0x16])
-    head += b'\x28' + pack('<I', 0x06000000 + 17592)
-    result = bytes.fromhex('22 00000000 fe02 2a') if button else b'\x2a'
-    return head + bytes.fromhex('25 22 000000c0 2e') + bytes([len(result)]) + result + b'\x26'
-
-
-def patch(original, library, refresh=True, direct=False):
-    if hashlib.sha256(original).hexdigest() != BASE:
-        raise ValueError('Need an original, supported macOS Assembly-CSharp.dll')
-    data = bytearray(original)
-    # The four labels belong to Xbox360MacProfile.JoystickNames. Bind filters
-    # other names before profile matching, including unknown physical pads.
-    header = bytearray(data[MD:MD+108])
-    positions = [32, 44, 64, 76, 92]
-    streams = []
-    for pos in positions:
-        start, length = unpack_from('<II', header, pos)
-        streams.append(data[MD+start:MD+start+length])
-    for slot, pos in enumerate((0x1558c, 0x155d0, 0x15620, 0x15678), 1):
-        heap = streams[2]
-        size = heap[pos]
-        label = f'Microsoft GamePad-{slot}'.encode('utf-16-le')
-        if size < len(label)+1 or size >= 128:
-            raise ValueError('Unexpected profile label')
-        heap[pos:pos+size+1] = bytes([len(label)+1]) + label + bytes(size-len(label))
-
-    rows = bridge(streams, library, refresh, direct)
-    section = bytearray()
-    # DetectJoystickDevice(this, id, name): skip duplicate physical devices.
-    bind = bytes.fromhex('03 04 28') + pack('<I', 0x06000000+17591) + bytes.fromhex('2d 01 2a')
-    if direct:
-        # oc_direct has already matched the physical name and retained the
-        # real Unity ID. Select the Xbox layout for the translated controls.
-        # ldstr "Microsoft GamePad-1"; starg.s unityJoystickName
-        bind += bytes.fromhex('72 8c550170 10 02')
-    hook(original, rows, section, 4020, lambda old: bind)
-    hook(original, rows, section, 3819, lambda old: read_prefix(old, False))
-    hook(original, rows, section, 3826, lambda old: read_prefix(old, True))
-
-    if refresh:
-        # UnityInputDevice.Update: take one snapshot before either side of an
-        # axis is read. JoystickId getter is MethodDef 4001.
-        tick = bytes.fromhex('02 28 a10f0006 28') + pack('<I', 0x06000000+17593)
-        hook(original, rows, section, 4006, lambda old: tick)
-        # Update_MovementSuppression(this, dt, Vector3 movement). Observe the
-        # incoming X/Z and prior suppression flag without changing either.
-        move = bytes.fromhex(
-            '02 28 cb01000a '  # object.GetHashCode (per controller instance)
-            '0f02 7b7600000a '  # movement.x
-            '0f02 7bd800000a '  # movement.z
-            '02 7ba2280004 28'
-        ) + pack('<I', 0x06000000+17594)
-        hook(original, rows, section, 12985, lambda old: move)
-
-    ids = sorted(rows)
-    mask = sum(1 << i for i in ids)
-    tables = streams[0][:24]
-    pack_into('<Q', tables, 8, mask)
-    for i in ids:
-        tables.extend(pack('<I', len(rows[i]) // WIDTH[i]))
-    streams[0] = tables + b''.join(rows[i] for i in ids)
-    metadata = header
-    for pos, stream in zip(positions, streams):
-        stream = align(stream)
-        pack_into('<II', metadata, pos, len(metadata), len(stream))
-        metadata.extend(stream)
-    pack_into('<II', data, 0x410, SECTION + len(section), len(metadata))
-    section.extend(metadata)
-    # New read/execute PE section, within the existing header padding.
-    pack_into('<H', data, 0x86, 5)
-    pack_into('<I', data, 0x98+56, SECTION + len(align(section, 8192)))
-    raw = align(section, 512)
-    pack_into('<8sIIIIIIHHI', data, 0x218, b'.ocinput', len(section), SECTION,
-              len(raw), len(data), 0, 0, 0, 0, 0x60000020)
-    pack_into('<I', data, 0x9c, unpack_from('<I', data, 0x9c)[0] + len(raw))
-    return bytes(data + raw)
+def patch(original, library, refresh=True, direct=False, diagnostics=False):
+    if not refresh:
+        return legacy.patch(original,library,False,direct)
+    return Game(original).install(library,direct,diagnostics)

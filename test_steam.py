@@ -71,3 +71,44 @@ class TestSteam(unittest.TestCase):
         with self.assertRaises(ValueError):
             game.launch(self.app)
         self.assertEqual(self.dll.read_bytes(), self.original)
+
+    def test_updated_build_and_restore(self):
+        from cli_image import Image
+        game.apply(self.app,False,True)
+        im = Image(self.original)
+        im.append(6,*im.row(6,im.count(6)))
+        updated = im.emit(b'.update')
+        self.dll.write_bytes(updated)
+        self.assertEqual(game.inspect(self.app)['mode'],'original')
+        game.apply(self.app,False,True)
+        self.assertFalse(game.inspect(self.app)['diagnostics'])
+        self.assertNotIn(b'oc_move',self.dll.read_bytes())
+        game.apply(self.app,True)
+        self.assertEqual(self.dll.read_bytes(),updated)
+
+    def test_damaged_backup(self):
+        game.apply(self.app,False,True)
+        before = self.dll.read_bytes()
+        game.backup_path(self.dll,game.digest(self.original)).write_bytes(b'wrong')
+        with self.assertRaises(ValueError):
+            game.apply(self.app,True)
+        self.assertEqual(self.dll.read_bytes(),before)
+
+    def test_incompatible_reader(self):
+        from cli_image import Image
+        im = Image(self.original)
+        im.rewrite(3819,b'\x2a')
+        updated = im.emit(b'.update')
+        self.dll.write_bytes(updated)
+        with self.assertRaisesRegex(ValueError,'Analog reader'):
+            game.apply(self.app,False,True)
+        self.assertEqual(self.dll.read_bytes(),updated)
+
+    def test_v6_upgrade(self):
+        self.dll.with_suffix('.dll.bak').write_bytes(self.original)
+        self.dll.write_bytes(game.legacy.patch(self.original,self.dll.with_name(game.PLUGIN),direct=True))
+        self.assertTrue(game.inspect(self.app)['upgrade'])
+        game.apply(self.app,False,True)
+        self.assertFalse(game.inspect(self.app)['upgrade'])
+        game.apply(self.app,True)
+        self.assertEqual(self.dll.read_bytes(),self.original)

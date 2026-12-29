@@ -1,6 +1,9 @@
 """Build a test copy or switch the installed game between native and stock."""
 import argparse
 import hashlib
+import json
+import struct
+import legacy
 import os
 from pathlib import Path
 import shutil
@@ -25,27 +28,73 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+MAGIC = b'OC2-v7\0'
+
+
+def backup_path(dll, sha):
+    return dll.with_name('oc2-original-' + sha + '.dll.bak')
+
+
+def stamped(original, plugin, direct, diagnostics):
+    data = assembly.patch(original,plugin,direct=direct,diagnostics=diagnostics)
+    return data + MAGIC + hashlib.sha256(original).digest() + bytes([direct, diagnostics])
+
+
+def identify(app, data):
+    dll = app / DLL
+    plugin = dll.with_name(PLUGIN)
+    if data[-34-len(MAGIC):-34] == MAGIC:
+        sha = data[-34:-2].hex()
+        original = backup_path(dll,sha).read_bytes()
+        direct, diagnostics = data[-2:]
+        if (digest(original) != sha or max(direct,diagnostics)>1 or
+                data != stamped(original,plugin,direct,diagnostics)):
+            raise ValueError('Patch or matching backup has changed.')
+        return ('direct' if direct else 'native'), original, bool(diagnostics), False
+    known = KNOWN.get(digest(data))
+    if known == 'original':
+        return known, data, False, False
+    if not known and b'.ocinput' not in data[:4096]:
+        # A Steam update takes priority over every older backup.
+        assembly.patch(data,plugin,direct=True)
+        return 'original', data, False, False
+    original = dll.with_suffix('.dll.bak').read_bytes()
+    if digest(original) != assembly.BASE:
+        raise ValueError('Missing verified legacy backup.')
+    if known:
+        return known, original, known == 'diagnostic', True
+    for path in (plugin, BUILD / PLUGIN):
+        for name, refresh, direct in [('direct',True,True),('native',True,False),('native-v1',False,False)]:
+            if data == legacy.patch(original,path,refresh,direct):
+                return name, original, refresh, True
+    raise ValueError('Unrecognized patch. Refusing to overwrite.')
+
+
 def stock(app):
-    for path in (app / DLL, (app / DLL).with_suffix('.dll.bak')):
-        if path.is_file():
-            data = path.read_bytes()
-            if digest(data) == assembly.BASE:
-                return data
-    raise ValueError('No verified original DLL or backup. No changes made.')
+    return identify(app,(app / DLL).read_bytes())[1]
 
 
-def mode(app, data):
-    if digest(data) in KNOWN:
-        return KNOWN[digest(data)]
-    original = stock(app)
-    for plugin in ((app / DLL).with_name(PLUGIN), BUILD / PLUGIN):
-        if data == assembly.patch(original, plugin):
-            return 'native'
-        if data == assembly.patch(original, plugin, refresh=False):
-            return 'native-v1'
-        if data == assembly.patch(original, plugin, direct=True):
-            return 'direct'
-    raise ValueError('Unknown or updated DLL. Refusing to overwrite it.')
+def mode(app,data):
+    return identify(app,data)[0]
+
+
+def check_files(app):
+    dll = app / DLL
+    if dll.is_symlink() or not dll.resolve().is_relative_to(app.resolve()):
+        raise ValueError('Expected a regular DLL inside the game bundle.')
+    plugin = dll.with_name(PLUGIN)
+    marker = plugin.with_suffix('.sha256')
+    if plugin.is_symlink() or marker.is_symlink() or (plugin.exists() and
+            (not marker.exists() or marker.read_text().strip() != digest(plugin.read_bytes()))):
+        raise ValueError('Unrecognized controller library. No changes made.')
+    return dll, plugin, marker
+
+
+def inspect(app):
+    dll, plugin, marker = check_files(app)
+    current, original, diagnostics, old = identify(app,dll.read_bytes())
+    return dict(mode=current, build=digest(original), diagnostics=diagnostics,
+                upgrade=old, missing=not plugin.exists(), restore=current!='original' or marker.exists())
 
 
 def closed(app):
@@ -69,61 +118,74 @@ def replace(path, data, permissions=0o755):
             temp.unlink(missing_ok=True)
 
 
-def compile_plugin(path):
-    subprocess.run(['clang', '-arch', 'x86_64', '-Wall', '-Werror', '-dynamiclib',
+def compile_plugin(path, diagnostics=False):
+    bundled = ROOT / ('debug' if diagnostics else 'release') / PLUGIN
+    if bundled.is_file():
+        shutil.copyfile(bundled,path)
+        return
+    subprocess.run(['clang', f'-DDIAGNOSTICS={int(diagnostics)}', '-arch', 'x86_64', '-Wall', '-Werror', '-dynamiclib',
                     '-framework', 'CoreFoundation', '-framework', 'IOKit',
                     str(ROOT / 'native.c'), '-o', str(path)], check=True)
 
 
-def apply(app, restore, direct=False):
-    dll = app / DLL
-    if dll.is_symlink() or not dll.resolve().is_relative_to(app.resolve()):
-        raise ValueError('Expected a regular DLL inside the game bundle.')
+def apply(app, restore, direct=False, diagnostics=False):
+    dll, plugin, marker = check_files(app)
     before = dll.read_bytes()
-    current = mode(app, before)
-    original = stock(app)
-    plugin = dll.with_name(PLUGIN)
-    marker = plugin.with_suffix('.sha256')
+    current, original, _, _ = identify(app,before)
     if restore and current == 'original' and not marker.exists():
-        print('Already original. SHA-256 verified. No changes made.')
+        print('Already original.')
         return
     closed(app)
-    if marker.exists() and plugin.exists() and marker.read_text().strip() != digest(plugin.read_bytes()):
-        raise ValueError('Unexpected library contents. Refusing to overwrite.')
     if restore:
-        replace(dll, original)
-        if digest(dll.read_bytes()) != assembly.BASE:
-            raise ValueError('Could not verify restoration.')
-        if marker.exists():
-            plugin.unlink(missing_ok=True)
-            marker.unlink()
-        print('Original unmodified game restored and verified.')
-        return
-    if plugin.exists() and not marker.exists():
-        raise ValueError('Unrecognized plugin already exists.')
-    backup = dll.with_suffix('.dll.bak')
-    if backup.exists() and digest(backup.read_bytes()) != assembly.BASE:
-        raise ValueError('Backup is not the original. Refusing to replace it.')
-    patched = assembly.patch(original, plugin, direct=direct)
-    with tempfile.TemporaryDirectory() as tmp:
-        binary = Path(tmp) / PLUGIN
-        compile_plugin(binary)
-        payload = binary.read_bytes()
-    if not backup.exists():
-        replace(backup, original)
-    if dll.read_bytes() != before:
-        raise ValueError('Game changed while building. Retry after updates finish.')
-    replace(plugin, payload)
-    replace(marker, digest(payload).encode(), 0o644)
-    replace(dll, patched)
-    if (dll.read_bytes() != patched or plugin.read_bytes() != payload
-            or marker.read_text() != digest(payload)):
-        raise ValueError('Installation verification failed. Run Restore.command before playing.')
-    version = 'v6 direct physical' if direct else 'v3 Steam virtual'
-    print(f'Verified native {version} patch in {app}')
+        changes = [(dll,original),(plugin,None),(marker,None)]
+    else:
+        patched = stamped(original,plugin,direct,diagnostics)
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / PLUGIN
+            if diagnostics:
+                compile_plugin(binary,True)
+            else:
+                compile_plugin(binary)
+            payload = binary.read_bytes()
+        backup = backup_path(dll,digest(original))
+        if backup.is_symlink() or (backup.exists() and backup.read_bytes()!=original):
+            raise ValueError('Damaged build backup. Refusing to replace it.')
+        if not backup.exists():
+            replace(backup,original,0o644)
+        # Keep the original v6 tools usable for the original game build.
+        old = dll.with_suffix('.dll.bak')
+        if digest(original)==assembly.BASE and not old.exists():
+            replace(old,original,0o644)
+        changes = [(plugin,payload),(marker,digest(payload).encode()),(dll,patched)]
+    closed(app)
+    check_files(app)
+    if dll.read_bytes()!=before:
+        raise ValueError('Game changed while preparing. Retry after updates finish.')
+    undo = []
+    try:
+        for path, content in changes:
+            previous = path.read_bytes() if path.exists() else None
+            if previous == content:
+                continue
+            permissions = path.stat().st_mode & 0o777 if previous is not None else (0o644 if path==marker else 0o755)
+            if content is None:
+                path.unlink()
+            else:
+                replace(path,content,permissions)
+            undo.append((path,previous,permissions))
+            if (path.read_bytes() if path.exists() else None)!=content:
+                raise ValueError('Installation verification failed.')
+    except Exception:
+        for path,previous,permissions in reversed(undo):
+            if previous is None:
+                path.unlink(missing_ok=True)
+            else:
+                replace(path,previous,permissions)
+        raise
+    print('Original game restored and verified.' if restore else 'Patch installed and verified.')
 
 
-def build(app, direct=False):
+def build(app, direct=False, diagnostics=False):
     original = stock(app)
     BUILD.mkdir(exist_ok=True)
     target = BUILD / 'Overcooked2.app'
@@ -136,34 +198,37 @@ def build(app, direct=False):
             replace(copy / DLL, original)
             replace((copy / DLL).with_suffix('.dll.bak'), original)
             copy.rename(target)
-    apply(target, False, direct)
+    apply(target, False, direct, diagnostics)
 
 
-def launch(app, direct=False):
+def launch(app, direct=False, diagnostics=False):
     if app != APP.resolve():
         raise ValueError('Steam launch requires the default Steam installation.')
-    apply(app, False, direct)
+    apply(app, False, direct, diagnostics)
     print('Native patch installed. Use Restore.command to remove it.')
     subprocess.run(['/usr/bin/open', 'steam://rungameid/728880'], check=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['build', 'install', 'restore', 'status', 'launch'])
+    parser.add_argument('action', choices=['build', 'install', 'restore', 'status', 'launch', 'inspect'])
     parser.add_argument('--app', type=Path, default=APP)
     parser.add_argument('--direct', action='store_true', help='Read supported physical USB and Bluetooth controllers.')
+    parser.add_argument("--diagnostics",action="store_true")
     args = parser.parse_args()
     app = args.app.expanduser().resolve()
     try:
-        if args.action == 'launch':
-            launch(app, args.direct)
+        if args.action == 'inspect':
+            print(json.dumps(inspect(app)))
+        elif args.action == 'launch':
+            launch(app, args.direct, args.diagnostics)
         elif args.action == 'status':
             print(f'{app}: {mode(app, (app / DLL).read_bytes())}')
         elif args.action == 'build':
-            build(app, args.direct)
+            build(app, args.direct, args.diagnostics)
         else:
-            apply(app, args.action == 'restore', args.direct)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            apply(app, args.action == 'restore', args.direct, args.diagnostics)
+    except (struct.error, IndexError, OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
 
 

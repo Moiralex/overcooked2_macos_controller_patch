@@ -6,6 +6,10 @@
 #include <math.h>
 #include <time.h>
 #include <string.h>
+#ifndef DIAGNOSTICS
+#define DIAGNOSTICS 0
+#endif
+#define LOG(...) do { if (DIAGNOSTICS) fprintf(stderr, __VA_ARGS__); } while (0)
 
 enum { SLOTS = 4, UNITY_IDS = 11, AXES = 6, BUTTONS = 20 };
 #define UNAVAILABLE (-2.0f)
@@ -121,7 +125,7 @@ static int ds4_packet(Pad *pad, uint32_t id, const uint8_t *data, size_t size) {
         pad->pending = 0;
     }
     if (pad->report_id != id)
-        fprintf(stderr, "[OC2Native] DS4 raw report=0x%x length=%zu\n", id, size);
+        LOG("[OC2Native] DS4 raw report=0x%x length=%zu\n", id, size);
     pad->report_id = id;
     pad->packets++;
     for (int i=0; i<4; ++i) pad->axis[i] = normalized(data[i], 0, 255, 0);
@@ -147,7 +151,7 @@ static int ps3_packet(Pad *pad, uint32_t id, const uint8_t *data, size_t size) {
     if (data[0] == 0xff) return 0;
     if (!pad->report_id) {
         pad->pending = 0;
-        fprintf(stderr, "[OC2Native] PS3 raw report=0x1 length=%zu\n", size);
+        LOG("[OC2Native] PS3 raw report=0x1 length=%zu\n", size);
     }
     pad->report_id = 1;
     pad->packets++;
@@ -184,7 +188,7 @@ static void sample(Pad *pad, IOHIDValueRef value) {
                                       IOHIDElementGetLogicalMax(element), i >= 4);
             if (i < 2 && !pad->logged_stick && pad->axis[i] != UNAVAILABLE &&
                 (pad->axis[i] > 0.6f || pad->axis[i] < -0.6f)) {
-                fprintf(stderr, "[OC2Native] GamePad-%ld stick moved\n", pad - pads);
+                LOG("[OC2Native] GamePad-%ld stick moved\n", pad - pads);
                 pad->logged_stick = 1;
             }
             return;
@@ -194,7 +198,7 @@ static void sample(Pad *pad, IOHIDValueRef value) {
         if (pad->buttons[i] == element) {
             button_event(pad, i, v != 0);
             if (v && !pad->logged_press) {
-                fprintf(stderr, "[OC2Native] GamePad-%ld first press index %d\n", pad - pads, i);
+                LOG("[OC2Native] GamePad-%ld first press index %d\n", pad - pads, i);
                 pad->logged_press = 1;
             }
         }
@@ -229,7 +233,7 @@ static void pair_physical(void) {
             }
         }
         if (slots[id] != selected)
-            fprintf(stderr, "[OC2Native] direct Unity %d -> physical slot %d\n", id, selected);
+            LOG("[OC2Native] direct Unity %d -> physical slot %d\n", id, selected);
         slots[id] = selected;
     }
 }
@@ -309,7 +313,7 @@ static void connected(void *ctx, IOReturn status, void *sender, IOHIDDeviceRef d
         IOHIDDeviceRegisterInputReportCallback(device, pad->report, sizeof(pad->report),
                                                sony_input, pad);
     if (direct) pair_physical();
-    fprintf(stderr, "[OC2Native] %s X=%d Y=%d A=%d\n", name,
+    LOG("[OC2Native] %s X=%d Y=%d A=%d\n", name,
             !!pad->axes[0], !!pad->axes[1], !!pad->buttons[16]);
 }
 
@@ -331,7 +335,7 @@ static void start(void) {
     static int attempted;
     if (attempted) return;
     attempted = 1;
-    fprintf(stderr, "[OC2Native] %s stick and button snapshots enabled\n",
+    LOG("[OC2Native] %s stick and button snapshots enabled\n",
             direct ? "v6 physical" : "v3");
     manager = IOHIDManagerCreate(NULL, 0);
     if (!manager) return;
@@ -352,7 +356,7 @@ static void start(void) {
     IOHIDManagerRegisterInputValueCallback(manager, changed, NULL);
     IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), kCFRunLoopCommonModes);
     IOReturn result = IOHIDManagerOpen(manager, 0);
-    fprintf(stderr, "[OC2Native] HID open 0x%x\n", result);
+    LOG("[OC2Native] HID open 0x%x\n", result);
     if (result != kIOReturnSuccess) {
         IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), kCFRunLoopCommonModes);
         CFRelease(manager);
@@ -367,7 +371,7 @@ int oc_bind(int id, const char *name) {
     slots[id] = slot;
     if (slot) {
         start();
-        fprintf(stderr, "[OC2Native] Unity %d -> GamePad-%d\n", id, slot);
+        LOG("[OC2Native] Unity %d -> GamePad-%d\n", id, slot);
     }
     return slot != 0;
 }
@@ -385,7 +389,7 @@ int oc_direct(int id, const char *name) {
         assigned[id] = TWO_IN_ONE;
     if (assigned[id]) {
         start();
-        fprintf(stderr, "[OC2Native] direct Unity %d model %s\n", id,
+        LOG("[OC2Native] direct Unity %d model %s\n", id,
                 model_names[assigned[id]]);
     }
     pair_physical();
@@ -464,7 +468,7 @@ void oc_tick(int id) {
     pad->held_right += x > 0.7f;
     pad->centered += x*x + y*y <= 0.04f;
     if (due(&pad->last_summary)) {
-        fprintf(stderr, "[OC2Native] pad=%d x=%.2f y=%.2f ticks=%u right=%u center=%u corrected=%u failures=%u presses=%u short=%u buttonCorrections=%u rawPackets=%u\n",
+        LOG("[OC2Native] pad=%d x=%.2f y=%.2f ticks=%u right=%u center=%u corrected=%u failures=%u presses=%u short=%u buttonCorrections=%u rawPackets=%u\n",
                 slots[id], x, y, pad->frames, pad->held_right, pad->centered,
                 pad->corrections, pad->failures, pad->presses, pad->taps, pad->button_corrections, pad->packets);
         pad->packets = 0;
@@ -491,7 +495,7 @@ void oc_move(int key, float x, float z, int suppressed) {
     m->centered += x*x + z*z <= 0.04f;
     m->suppressed += !!suppressed;
     if (due(&m->last)) {
-        fprintf(stderr, "[OC2Native] chef=%x x=%.2f z=%.2f steps=%u right=%u center=%u suppressed=%u\n",
+        LOG("[OC2Native] chef=%x x=%.2f z=%.2f steps=%u right=%u center=%u suppressed=%u\n",
                 (unsigned)key, x, z, m->steps, m->right, m->centered, m->suppressed);
         m->steps = m->right = m->centered = m->suppressed = 0;
     }
@@ -506,7 +510,7 @@ float oc_read(int id, int index, int button) {
         if (index >= BUTTONS || (!pad->buttons[index] && !pad->report_id)) return direct ? 0 : UNAVAILABLE;
         int pressed = pad->have_snapshot ? !!(pad->down & (1u << index)) : pad->button[index];
         if (index == 16 && pressed && !pad->logged_read) {
-            fprintf(stderr, "[OC2Native] GamePad-%d A read by InControl (Unity %d)\n",
+            LOG("[OC2Native] GamePad-%d A read by InControl (Unity %d)\n",
                     slots[id], id);
             pad->logged_read = 1;
         }
