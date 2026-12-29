@@ -1,66 +1,97 @@
-# Overcooked! 2 controller setup for macOS
+# Overcooked! 2 controller patch for macOS
 
-Use up to four physical gamepads with the Steam version of Overcooked! 2.
-The patch reads USB and Bluetooth input directly from macOS. Steam Input
-is optional.
+This patch adds support for up to four USB or Bluetooth gamepads in the
+Steam version of Overcooked! 2. It addresses two problems in local multiplayer:
+controllers the game fails to recognize, and missed button presses or movement
+that stops while a stick is still held.
 
-## Setup
+## Requirements
 
-The packaged app targets Apple Silicon Macs running macOS 26 with Rosetta
-for the Intel version of the game. If you cloned this repository, first
-[build the app](#build-from-source).
+- An Apple Silicon Mac running macOS 26
+- Overcooked! 2 installed through Steam
+- Rosetta to run the Intel version of the game
 
-1. Quit Overcooked! 2 and open `build/Overcooked Controller Setup.app`.
-2. If the game isn't detected, open **Game Location** → **Choose Location…**
-   and select `Overcooked2.app` in your Steam library.
-3. Click **Patch game** or **Upgrade patch** if an earlier patch is installed.
-4. Connect your controllers and launch the game from Steam. You can close
-   the setup app. The patch stays installed between launches.
+Steam Input is optional. The following controllers have built-in profiles
+and have been tested together in four-player gameplay.
 
-**To uninstall**, quit the game, click **Restore original…** and confirm.
-This restores the original game files and keeps your controller profiles.
-Restore before moving the game because the patch stores the library's full
-path. If a Steam update replaces the patch, reopen the app and refresh
-the game status.
+| Controller | Connection |
+| --- | --- |
+| Xbox 360 | USB |
+| DualShock 4 | Bluetooth |
+| PlayStation 3 controller | USB |
+| 2In1 USB Joystick / Piranha xtreme | USB |
 
-## Controllers
+## Installation
 
-Built-in profiles cover Xbox 360 (USB), DualShock 4 (Bluetooth), PlayStation 3
-(USB) and 2In1 USB Joystick / Piranha xtreme (USB).
+If you're starting from a copy of this repository, [build the setup app](#build-from-source)
+first.
 
-For calibration or remapping, open **Controllers** and select a gamepad.
-Release the sticks, click **Capture neutral position**, then adjust the dead
-zone, axis direction or buttons. For other gamepads, use **Learn** or import
-a local SDL `gamecontrollerdb.txt` mapping. Click **Save profile** and restart
-the game. Controllers with the same vendor and product IDs share a profile.
+1. Quit Overcooked! 2 and open **Overcooked Controller Setup**.
+2. The app looks for the game in the default Steam library. To select a
+   different installation, open **Game Location** → **Choose Location…**
+   and select `Overcooked2.app`.
+3. Click **Patch game**. If the app detects an earlier patch, click
+   **Upgrade patch**.
+4. Connect your controllers and launch Overcooked! 2 from Steam.
+
+You can close the setup app. The patch stays installed between launches.
+If a Steam update replaces it, reopen the setup app and refresh the game
+status to check whether you can reapply it.
+
+## Controller settings
+
+Open **Controllers** and select a connected gamepad. To calibrate the sticks,
+release them and click **Capture neutral position**. Use the live preview to
+check the dead zone and axis directions. You can also remap buttons.
+
+For gamepads without a built-in profile, use **Learn** to assign buttons or
+**Import SDL mapping** to load a compatible entry from a local
+`gamecontrollerdb.txt` file. Some devices may require additional support.
+
+Click **Save profile** and restart the game. Controllers with the same vendor
+and product IDs share a profile.
+
+## Troubleshooting
 
 If a controller is missing, try disabling Steam Input for Overcooked! 2.
-**Input diagnostics** is off by default. To collect logs, enable it, click
-**Apply changes** and launch the game. Search `~/Library/Logs/Unity/Player.log`
-for `[OC2Native]`.
+
+To investigate missed inputs, quit the game, enable **Input diagnostics**
+and click **Apply changes**. Launch the game, reproduce the problem and
+search `~/Library/Logs/Unity/Player.log` for `[OC2Native]`. Diagnostics are
+off by default.
+
+## Uninstall
+
+Quit the game, open **Overcooked Controller Setup** and click **Restore
+original…**. Confirm to restore the original game assembly and remove the
+input library. Saved controller profiles are retained.
+
+Restore the game before moving it to another folder. The patch records the
+full path to the input library.
 
 ## How it works
 
-- **SwiftUI** detects the installation state and provides the patch, restore
-  and controller configuration screens.
-- **Python** finds the InControl methods in `Assembly-CSharp.dll` by name
-  and signature, checks their bytecode and redirects input to a native
-  library. It saves a verified backup for each game build and stops if the
-  expected methods are missing or ambiguous.
-- **C** reads physical gamepads through macOS IOHID, filters out virtual
-  duplicates and maps inputs to the game's Xbox 360 layout. Each controller
-  gets its own snapshot per update so repeated reads agree.
+The installer locates the game's controller detection and input methods in
+`Assembly-CSharp.dll`. It checks their signatures and instructions before
+redirecting them to a small input library. If it cannot identify the methods
+unambiguously, installation stops. A separate backup of the original assembly
+is kept for each game build.
+
+During play, the library reads each physical controller directly from macOS,
+ignores duplicate virtual devices and translates the controls into the Xbox
+360 layout the game understands. It records each controller's stick and
+button states once per game input update. This keeps repeated reads consistent
+and lets the game register brief taps between updates.
 
 ## Build from source
 
-Install Apple's Command Line Tools and Homebrew Python 3.11. From the
-repository root, run
+Building the setup app requires Apple's Command Line Tools and Homebrew
+Python 3.11. Run these commands from the repository root to build and open it.
 
 ```sh
 ./package.sh
 open "build/Overcooked Controller Setup.app"
 ```
 
-The app bundles Python and the native library. To run the regression and
-integration tests, quit the game and run `python3 patch.py build` to create
-a separate APFS test copy, then run `./test.sh`.
+To run the tests, quit the game and run `python3 patch.py build` to create
+a separate test copy on APFS, then run `./test.sh`.
