@@ -112,3 +112,45 @@ class TestSteam(unittest.TestCase):
         self.assertFalse(game.inspect(self.app)['upgrade'])
         game.apply(self.app,True)
         self.assertEqual(self.dll.read_bytes(),self.original)
+
+    def test_partial_write_rollback(self):
+        write = game.replace
+        def fail_on_dll(path,data,*args):
+            if path==self.dll:
+                raise OSError('simulated write failure')
+            write(path,data,*args)
+        with patch.object(game,'replace',side_effect=fail_on_dll), self.assertRaises(OSError):
+            game.apply(self.app,False,True)
+        self.assertEqual(self.dll.read_bytes(),self.original)
+        library=self.dll.with_name(game.PLUGIN)
+        self.assertFalse(library.exists())
+        self.assertFalse(library.with_suffix('.sha256').exists())
+
+    def test_repair_missing_library(self):
+        game.apply(self.app,False,True)
+        self.dll.with_name(game.PLUGIN).unlink()
+        self.assertTrue(game.inspect(self.app)['missing'])
+        game.apply(self.app,False,True)
+        self.assertFalse(game.inspect(self.app)['missing'])
+        game.apply(self.app,True)
+        self.assertEqual(self.dll.read_bytes(),self.original)
+
+    def test_ambiguous_reader_rejected(self):
+        from cli_image import Image
+        im=Image(self.original)
+        im.fmt[6].pack_into(im.rows[6],3819*im.fmt[6].size,*im.row(6,3819))
+        with self.assertRaisesRegex(ValueError,'found 2'):
+            game.assembly.patch(im.emit(b'.update'),'library')
+
+    def test_discovery_tracks_moved_reader(self):
+        # Synthetic lookup fixture only. External calls still use the old IDs.
+        from cli_image import Image
+        im=Image(self.original)
+        row=im.fmt[6]
+        first,second=im.row(6,3819),im.row(6,3820)
+        row.pack_into(im.rows[6],3818*row.size,*second)
+        row.pack_into(im.rows[6],3819*row.size,*first)
+        result=Image(game.assembly.patch(im.emit(b'.update'),'library'))
+        self.assertEqual(result.row(6,3819),second)
+        self.assertGreater(result.row(6,3820)[0],first[0])
+        self.assertTrue(result.body(3820)[0].endswith(im.body(3820)[0]))

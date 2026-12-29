@@ -282,6 +282,7 @@ struct Controllers:View {
     }
 }
 
+#if !TESTING
 @main struct Setup {
     static func main() throws {
         if CommandLine.arguments.count==3 && CommandLine.arguments[1]=="--inspect" {
@@ -291,6 +292,7 @@ struct Controllers:View {
         ControllerApp.main()
     }
 }
+#endif
 struct ControllerApp:App {
     var body:some Scene {
         Window("Overcooked! 2 · Controller Setup",id:"setup") {
