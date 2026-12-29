@@ -119,7 +119,7 @@ struct GamePanel:View {
     @LocalState private var location=false
 
     var body: some View {
-        VStack(alignment:.leading,spacing:16) {
+        VStack(alignment:.leading,spacing:12) {
             HStack(spacing:12) {
                 Image(systemName:game.current==nil ? "questionmark.folder" : "gamecontroller.fill")
                     .font(.largeTitle).foregroundStyle(.teal)
@@ -158,7 +158,6 @@ struct GamePanel:View {
                             .foregroundStyle(.secondary)
                     }
                 }.toggleStyle(DiagnosticsSwitch())
-                Spacer(minLength:0)
                 feedback
                 HStack {
                     if info.restore {Button("Restore original…"){confirm=true}}
@@ -367,7 +366,7 @@ struct SetupHome:View {
     }
     var body:some View {
         GeometryReader { geo in
-            let height=min(geo.size.width*620/1920,geo.size.height*0.42)
+            let height=min(geo.size.width*620/1920,geo.size.height*0.46)
             ZStack(alignment:.top) {
                 LinearGradient(colors:[.cyan,Color(red:0.03,green:0.15,blue:0.28)],startPoint:.top,endPoint:.bottom)
                 if let blur=GameArtwork.backdrop {
@@ -403,7 +402,8 @@ struct SetupHome:View {
                 .shadow(color:.black.opacity(0.16),radius:12,y:5)
                 .padding(.horizontal,24).padding(.bottom,22).padding(.top,height*0.90)
             }
-        }.frame(minWidth:680,minHeight:610)
+        }.frame(minWidth:680, minHeight:controllers ? 680 : 520,
+                maxHeight:controllers ? .infinity : 520)
     }
 }
 
@@ -411,6 +411,6 @@ struct ControllerApp:App {
     var body:some Scene {
         Window("Overcooked! 2 · Controller Setup",id:"setup") {
             SetupHome()
-        }.defaultSize(width:820,height:620).windowResizability(.contentMinSize)
+        }.defaultSize(width:820,height:520).windowResizability(.contentSize)
     }
 }
