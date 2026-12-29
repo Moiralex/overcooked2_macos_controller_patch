@@ -25,13 +25,13 @@ import Foundation
         try stock.write(to:dll)
         try await update()
         precondition(state.current?.original==true && state.current?.restore==false)
-        precondition(state.current?.action(state.direct,state.logs)=="Patch game")
-        precondition(state.direct && !state.logs)
+        precondition(state.current?.action(state.logs)=="Patch game")
+        precondition(!state.logs)
         try await update("install")
         precondition(state.current?.mode=="direct" && state.current?.restore==true)
-        precondition(!state.logs && state.current?.action(true,false)==nil)
+        precondition(!state.logs && state.current?.action(false)==nil)
         state.logs=true
-        precondition(state.current?.action(true,true)=="Apply changes")
+        precondition(state.current?.action(true)=="Apply changes")
         try await update("install")
         precondition(state.current?.diagnostics==true)
         state.logs=false
@@ -39,15 +39,14 @@ import Foundation
         precondition(state.current?.diagnostics==false)
         try fm.removeItem(at:plugin)
         try await update()
-        precondition(state.current?.action(true,false)=="Repair patch")
+        precondition(state.current?.action(false)=="Repair patch")
         try await update("install")
         precondition(state.current?.missing==false)
-        state.direct=false
-        try await update("install")
-        precondition(state.current?.mode=="native" && !state.direct)
+        let virtual=Installation(mode:"native",build:"test",diagnostics:false,upgrade:false,missing:false,restore:true)
+        precondition(virtual.action(false)=="Switch to physical controllers")
         try await update("restore")
         let restored=try Data(contentsOf:dll)
         precondition(state.current?.original==true && state.current?.restore==false && stock==restored)
-        print("GUI model passed detection, patch, diagnostics, repair, mode switching and restore")
+        print("GUI model passed detection, patch, diagnostics, repair, legacy mode migration offer and restore")
     }
 }

@@ -5,9 +5,10 @@
 1. Quit Overcooked! 2 and open **build/v9/Overcooked Controller Setup.app**.
    The local package targets Apple Silicon on macOS 26 with Rosetta for the
    x86_64 game. It includes its Python runtime and prebuilt input libraries.
-2. Check the game path. **Choose game** selects a different Overcooked2.app.
+2. Open **Game Location** to see the current path. **Choose Location…**
+   selects a different Overcooked2.app.
    Use the refresh button after a Steam update.
-3. Leave **Physical controllers** selected for direct HID input. Choose
+3. The app always installs direct physical input. Choose
    **Patch game** on stock or **Upgrade patch** for a recognized earlier
    installation. A missing library offers **Repair patch**.
 4. Connect up to four gamepads and launch normally from Steam. The patch
@@ -56,9 +57,13 @@ before saving. Vendor protocols, unusual hats, split axes and devices
 invisible to Unity may require additional code.
 
 Physical mode ignores Steam virtual duplicates. If Steam holds a controller,
-try disabling Steam Input for this game. The **Steam Input** option instead
-reads Steam’s virtual Microsoft GamePad-1 through -4 devices and needs Steam
-Input enabled. Physical profiles apply only to direct mode.
+try disabling Steam Input for this game. The older virtual mode is still
+available from Launch.command. The GUI can switch existing virtual installs
+to physical input or restore the original game.
+
+The home screen reads the banner and logo from the local Steam library
+cache for game 728880. If unavailable, it displays a gradient and title.
+No game artwork is included in the bundle.
 
 ## Compatibility and recovery
 

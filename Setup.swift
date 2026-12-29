@@ -11,22 +11,23 @@ struct Installation: Decodable, Equatable {
         if upgrade { return "Earlier patch installed" }
         return mode=="direct" ? "Patched · Physical controllers" : "Patched · Steam Input"
     }
-    func action(_ direct:Bool, _ logs:Bool) -> String? {
+    func action(_ logs:Bool) -> String? {
         if original { return "Patch game" }
         if upgrade { return "Upgrade patch" }
         if missing { return "Repair patch" }
-        if direct != (mode=="direct") || logs != diagnostics { return "Apply changes" }
+        if mode != "direct" { return "Switch to physical controllers" }
+        if logs != diagnostics { return "Apply changes" }
         return nil
     }
 }
 
 enum Backend {
-    static func run(_ action:String, _ path:String, direct:Bool=true, logs:Bool=false) throws -> Data {
+    static func run(_ action:String, _ path:String, logs:Bool=false) throws -> Data {
         guard let root=Bundle.main.resourceURL else {throw Issue("App resources missing.")}
         let process=Process(), pipe=Pipe()
         process.executableURL=root.appendingPathComponent("runtime/bin/python3.11")
         process.arguments=["-BESs",root.appendingPathComponent("patch.py").path,action,"--app",path]
-            + (direct ? ["--direct"] : []) + (logs ? ["--diagnostics"] : [])
+            + ["--direct"] + (logs ? ["--diagnostics"] : [])
         process.standardOutput=pipe
         process.standardError=pipe
         try process.run()
@@ -47,7 +48,6 @@ enum Backend {
     @Published var path = UserDefaults.standard.string(forKey:"game") ??
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Steam/steamapps/common/Overcooked! 2/Overcooked2.app").path
     @Published var current:Installation?
-    @Published var direct=true
     @Published var logs=false
     @Published var busy=false
     @Published var message=""
@@ -55,25 +55,26 @@ enum Backend {
     func update(_ action:String="inspect") {
         guard !busy else {return}
         busy=true
-        let target=path, physical=direct, debug=logs
+        let target=path, debug=logs
         Task {
             defer {busy=false}
             do {
                 let info=try await Task.detached {
                     if action != "inspect" {
-                        _=try Backend.run(action,target,direct:physical,logs:debug)
+                        _=try Backend.run(action,target,logs:debug)
                     }
                     return try Backend.inspect(target)
                 }.value
                 if current != info || action != "inspect" {
                     logs = !info.upgrade && info.diagnostics
-                    direct = info.original || info.upgrade || info.mode=="direct"
                 }
                 current=info
                 problem=""
                 message = action=="inspect" ? "" : action=="restore" ? "Original game restored." : "Verified. You can now launch from Steam."
             } catch {
-                problem=error.localizedDescription
+                // Keep filesystem details inside the location popover.
+                problem=error.localizedDescription.replacingOccurrences(of:target,with:"Overcooked2.app")
+                    .replacingOccurrences(of:FileManager.default.homeDirectoryForCurrentUser.path,with:"~")
                 if action=="inspect" { current=nil }
             }
         }
@@ -82,6 +83,7 @@ enum Backend {
         let picker=NSOpenPanel()
         picker.allowedContentTypes=[.applicationBundle]
         picker.message="Select Overcooked2.app"
+        picker.directoryURL=URL(fileURLWithPath:path).deletingLastPathComponent()
         if picker.runModal() == .OK, let url=picker.url {
             path=url.path
             UserDefaults.standard.set(path,forKey:"game")
@@ -91,63 +93,104 @@ enum Backend {
     }
 }
 
-struct GamePanel:View {
-    @StateObject var game=GameState()
-    @LocalState private var confirm=false
-    var body: some View {
-        VStack(alignment:.leading,spacing:18) {
+struct DiagnosticsSwitch:ToggleStyle {
+    func makeBody(configuration:Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
             HStack {
-                Image(systemName:game.current==nil ? "questionmark.folder" : "checkmark.seal.fill")
-                    .font(.largeTitle).foregroundStyle(game.current==nil ? Color.secondary : Color.green)
-                VStack(alignment:.leading) {
-                    Text(game.current?.title ?? (game.busy ? "Checking game…" : "Game unavailable")).font(.title2.bold())
+                configuration.label
+                Spacer()
+                Capsule()
+                    .fill(configuration.isOn ? Color.teal : Color.secondary.opacity(0.45))
+                    .frame(width:44,height:25)
+                    .overlay(alignment:configuration.isOn ? .trailing : .leading) {
+                        Circle().fill(.white).padding(3).shadow(radius:1)
+                    }
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        .accessibilityValue(configuration.isOn ? "On" : "Off")
+    }
+}
+
+struct GamePanel:View {
+    @ObservedObject var game:GameState
+    @LocalState private var confirm=false
+    @LocalState private var location=false
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:16) {
+            HStack(spacing:12) {
+                Image(systemName:game.current==nil ? "questionmark.folder" : "gamecontroller.fill")
+                    .font(.largeTitle).foregroundStyle(.teal)
+                VStack(alignment:.leading,spacing:3) {
+                    Text(game.current?.title ?? (game.busy ? "Checking game…" : "Game unavailable"))
+                        .font(.system(.title2,design:.rounded,weight:.bold))
                     if let info=game.current {
                         Text("Build "+info.build.prefix(12)).font(.caption.monospaced()).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
                 if game.busy {ProgressView().controlSize(.small)}
+                Button {location=true} label:{Label("Game Location",systemImage:"folder")}
+                    .popover(isPresented:$location,arrowEdge:.bottom) {
+                        VStack(alignment:.leading,spacing:14) {
+                            Text("Game Location").font(.headline)
+                            Text(game.path).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                            HStack {
+                                Button("Choose Location…") {
+                                    location=false
+                                    DispatchQueue.main.async {game.choose()}
+                                }
+                                Spacer()
+                                Button("Done"){location=false}.keyboardShortcut(.defaultAction)
+                            }
+                        }.padding(20).frame(width:410)
+                    }
                 Button {game.update()} label:{Image(systemName:"arrow.clockwise")}.help("Refresh game status")
-            }
-            HStack {
-                Text(game.path).lineLimit(2).truncationMode(.middle).help(game.path)
-                Spacer()
-                Button("Choose game…"){game.choose()}
             }
             Divider()
             if let info=game.current {
-                Picker("Input source",selection:$game.direct) {
-                    Text("Physical controllers").tag(true)
-                    Text("Steam Input").tag(false)
-                }.pickerStyle(.segmented)
-                Toggle("Enable input diagnostics",isOn:$game.logs)
-                Text("Writes controller and movement details to Unity’s Player.log. Quit the game before applying changes.")
-                    .foregroundStyle(.secondary)
-                Spacer()
+                Toggle(isOn:$game.logs) {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text("Input diagnostics").font(.headline)
+                        Text("Log controller and movement details to Unity’s Player.log.")
+                            .foregroundStyle(.secondary)
+                    }
+                }.toggleStyle(DiagnosticsSwitch())
+                Spacer(minLength:0)
+                feedback
                 HStack {
                     if info.restore {Button("Restore original…"){confirm=true}}
                     Spacer()
-                    if let label=info.action(game.direct,game.logs) {
+                    if let label=info.action(game.logs) {
                         Button(label){game.update("install")}.buttonStyle(.borderedProminent)
                     }
-                }
-            } else {
-                Text("Choose the Overcooked! 2 application or refresh after a Steam update.")
+                }.controlSize(.large)
+            } else if !game.busy {
+                Text("Use Game Location to select Overcooked2.app, or refresh after a Steam update.")
+                feedback
+                Spacer(minLength:0)
             }
-            if !game.problem.isEmpty {
-                ScrollView { Text(game.problem).foregroundStyle(.red).textSelection(.enabled) }
-            }
-            else { Text(game.message).foregroundStyle(.secondary) }
-            Spacer(minLength:0)
         }.padding(24).disabled(game.busy)
-        .onAppear {game.update()}
+        .onAppear {if game.current==nil {game.update()}}
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
-            if !confirm {game.update()}
+            if !confirm && !location {game.update()}
         }
         .alert("Restore the original game?",isPresented:$confirm) {
             Button("Restore",role:.destructive){game.update("restore")}
             Button("Cancel",role:.cancel){}
         } message:{Text("The patch will be removed. Saved controller profiles will be kept.")}
+    }
+
+    @ViewBuilder private var feedback:some View {
+        if !game.problem.isEmpty {
+            ScrollView { Text(game.problem).foregroundStyle(.red).textSelection(.enabled) }
+                .frame(maxHeight:58)
+        } else if game.current != nil {
+            Text(game.message.isEmpty ? "Quit Overcooked! 2 before applying changes." : game.message)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -296,13 +339,78 @@ struct Controllers:View {
     }
 }
 #endif
+// Use Steam's local library artwork for app 728880. No network or bundled game assets.
+enum GameArtwork {
+    static let directory=FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Steam/appcache/librarycache/728880")
+    static let background=NSImage(contentsOf:directory.appendingPathComponent("library_hero.jpg"))
+    static let logo=NSImage(contentsOf:directory.appendingPathComponent("logo.png"))
+    static let backdrop=NSImage(contentsOf:directory.appendingPathComponent("library_hero_blur.jpg"))
+}
+
+struct SetupHome:View {
+    @StateObject var game=GameState()
+    @LocalState private var controllers=false
+
+    private func tab(_ title:String, _ symbol:String, controllersTab:Bool) -> some View {
+        let active=controllers==controllersTab
+        return Button {
+            controllers=controllersTab
+        } label: {
+            Label(title,systemImage:symbol)
+                .font(.system(.body,design:.rounded,weight:.semibold))
+                .frame(width:140,height:32)
+                .foregroundStyle(active ? Color.white : Color.primary)
+                .background(active ? Color(red:0.03,green:0.37,blue:0.46) : Color.clear,in:Capsule())
+                .contentShape(Capsule())
+        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+    }
+    var body:some View {
+        GeometryReader { geo in
+            let height=min(geo.size.width*620/1920,geo.size.height*0.42)
+            ZStack(alignment:.top) {
+                LinearGradient(colors:[.cyan,Color(red:0.03,green:0.15,blue:0.28)],startPoint:.top,endPoint:.bottom)
+                if let blur=GameArtwork.backdrop {
+                    Image(nsImage:blur).resizable().scaledToFill()
+                        .frame(width:geo.size.width,height:geo.size.height).clipped().opacity(0.52)
+                }
+                if let art=GameArtwork.background {
+                    Image(nsImage:art).resizable().scaledToFill()
+                        .frame(width:geo.size.width,height:height,alignment:.top).clipped()
+                        .mask(LinearGradient(stops:[.init(color:.black,location:0.82),.init(color:.clear,location:1)],
+                                             startPoint:.top,endPoint:.bottom))
+                }
+                if let logo=GameArtwork.logo {
+                    Image(nsImage:logo).resizable().scaledToFit()
+                        .frame(width:min(geo.size.width*0.38,height*1.35))
+                        .shadow(color:.black.opacity(0.3),radius:5,y:4)
+                        .position(x:geo.size.width*0.215,y:height*0.42)
+                        .accessibilityLabel("Overcooked! 2")
+                } else {
+                    Text("Overcooked! 2").font(.largeTitle.bold()).foregroundStyle(.white)
+                        .shadow(radius:4).position(x:geo.size.width*0.22,y:height*0.42)
+                }
+                VStack(spacing:0) {
+                    HStack(spacing:2) {
+                        tab("Game","fork.knife",controllersTab:false)
+                        tab("Controllers","gamecontroller",controllersTab:true)
+                    }.padding(4).background(.primary.opacity(0.07),in:Capsule()).padding(.top,16)
+                    if controllers {Controllers()} else {GamePanel(game:game)}
+                }
+                .frame(maxWidth:820,maxHeight:.infinity,alignment:.top)
+                .background(.regularMaterial,in:RoundedRectangle(cornerRadius:22))
+                .overlay(RoundedRectangle(cornerRadius:22).stroke(.white.opacity(0.3)))
+                .shadow(color:.black.opacity(0.16),radius:12,y:5)
+                .padding(.horizontal,24).padding(.bottom,22).padding(.top,height*0.90)
+            }
+        }.frame(minWidth:680,minHeight:610)
+    }
+}
+
 struct ControllerApp:App {
     var body:some Scene {
         Window("Overcooked! 2 · Controller Setup",id:"setup") {
-            TabView {
-                GamePanel().tabItem{Label("Game",systemImage:"fork.knife")}
-                Controllers().tabItem{Label("Controllers",systemImage:"gamecontroller")}
-            }.padding(16).frame(minWidth:600,minHeight:510)
-        }.defaultSize(width:660,height:580).windowResizability(.contentMinSize)
+            SetupHome()
+        }.defaultSize(width:820,height:620).windowResizability(.contentMinSize)
     }
 }
