@@ -20,7 +20,7 @@ The patch supports up to four physical devices with these names and IDs.
 The two USB joysticks use a different HID device class from the original pair.
 The PS3 parser uses the [SDL PS3 HID report layout](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_ps3.c).
 The 2In1 layout uses the Piranha mapping recorded by Steam on this Mac.
-Both new models have been tested with simulated inputs only.
+All four models worked together in live gameplay on v6.
 
 The reader filters
 out virtual pads and translates physical controls to the Xbox 360 Mac profile.
@@ -127,11 +127,10 @@ The reader polls button states once per update and also retains a press that
 begins and ends between updates for a single tick. The per-pad summaries
 include press counts, short taps and button corrections from polling.
 
-## Next session — four-player test
+## Four-player regression test
 
-The Xbox 360 and DualShock 4 worked together in live gameplay on v5
-(`96c5474`). The v6 four-controller simulation passed. The PS3 and 2In1
-USB mappings still need a live test.
+The user confirmed that all four controllers worked simultaneously on v6.
+Repeat these checks after changes to input handling or the patcher.
 
 1. Connect all four pads, quit Overcooked and run `./Direct.command`.
    Confirm Terminal says `Verified native v6 direct physical patch`.
@@ -145,7 +144,7 @@ USB mappings still need a live test.
 
 ## Future work — reusable Mono patching
 
-After the four-player test, explore discovering InControl methods by type,
+Explore discovering InControl methods by type,
 name and signature instead of fixed offsets. Validate the original method
 bodies before modifying them and refuse ambiguous matches. Keep the HID
 reader independent of game-specific patches. Use this verified build as
