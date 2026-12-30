@@ -34,11 +34,17 @@ jobs:
             echo "VERSION_TAG=v0.0.0" >> "$GITHUB_ENV"
           fi
 
-      - name: Build and verify universal disk image
-        run: |
-          command -v uv >/dev/null || brew install uv
-          ./release.sh "$VERSION_TAG"
-          ./tests/test_dmg.sh "$VERSION_TAG"
+      - name: Install prebuilt uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: latest-known
+          enable-cache: false
+
+      - name: Build universal disk image
+        run: ./release.sh "$VERSION_TAG"
+
+      - name: Verify universal disk image
+        run: ./tests/test_dmg.sh "$VERSION_TAG"
 
       - uses: actions/attest@v4
         if: github.ref_type == 'tag' && github.event.repository.private == false
