@@ -1,6 +1,7 @@
 # Overcooked! 2 controller patch for macOS
 
 [![Latest release](https://img.shields.io/github/v/release/Moiralex/overcooked2_macos_controller_patch)](https://github.com/Moiralex/overcooked2_macos_controller_patch/releases/latest)
+[![DMG downloads](https://img.shields.io/github/downloads/Moiralex/overcooked2_macos_controller_patch/OvercookedControllerSetup.dmg?displayAssetName=false)](https://github.com/Moiralex/overcooked2_macos_controller_patch/releases)
 
 This patch adds support for up to four USB or Bluetooth gamepads in the
 Steam version of Overcooked! 2. It addresses two problems in local multiplayer:
