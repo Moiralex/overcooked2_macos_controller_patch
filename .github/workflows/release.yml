@@ -10,9 +10,12 @@ permissions:
 
 jobs:
   package:
-    runs-on: macos-26
+    runs-on: macos-15-intel
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -31,15 +34,28 @@ jobs:
             echo "VERSION_TAG=v0.0.0" >> "$GITHUB_ENV"
           fi
 
-      - name: Install build dependencies
+      - name: Install portable Python for both architectures
+        env:
+          UV_PYTHON_INSTALL_DIR: ${{ runner.temp }}/python
         run: |
-          brew install python@3.11
-          echo "PY311=$(brew --prefix python@3.11)/Frameworks/Python.framework/Versions/3.11" >> "$GITHUB_ENV"
+          command -v uv >/dev/null || brew install uv
+          uv python install --no-bin cpython-3.12-macos-x86_64-none cpython-3.12-macos-aarch64-none
+          intel=("$UV_PYTHON_INSTALL_DIR"/cpython-3.12.*-macos-x86_64-none)
+          test -x "$intel/bin/python3.12"
+          arm="${intel%-x86_64-none}-aarch64-none"
+          test -x "$arm/bin/python3.12"
+          echo "PYTHON_ROOT=$intel" >> "$GITHUB_ENV"
+          echo "ARM_PYTHON_ROOT=$arm" >> "$GITHUB_ENV"
 
       - name: Build and verify disk image
         run: |
           ./release.sh "$VERSION_TAG"
           ./tests/test_dmg.sh "$VERSION_TAG"
+
+      - uses: actions/attest@v4
+        if: github.ref_type == 'tag' && github.event.repository.private == false
+        with:
+          subject-path: build/OvercookedControllerSetup.dmg
 
       - name: Publish tagged release
         if: github.ref_type == 'tag'
@@ -48,5 +64,5 @@ jobs:
         run: |
           gh release create "$VERSION_TAG" --verify-tag \
             --title "Overcooked Controller Setup $VERSION_TAG" \
-            --notes "For Apple Silicon Macs running macOS 26. Open the DMG and drag the app into Applications. This build is ad-hoc signed and has not been notarized by Apple." \
+            --notes "For macOS 13 or later. Open the DMG and drag the app into Applications. This build is ad-hoc signed and has not been notarized by Apple." \
             build/OvercookedControllerSetup.dmg build/OvercookedControllerSetup.dmg.sha256

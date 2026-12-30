@@ -25,7 +25,7 @@ enum Backend {
     static func run(_ action:String, _ path:String, logs:Bool=false) throws -> Data {
         guard let root=Bundle.main.resourceURL else {throw Issue("App resources missing.")}
         let process=Process(), pipe=Pipe()
-        process.executableURL=root.appendingPathComponent("runtime/bin/python3.11")
+        process.executableURL=root.appendingPathComponent("runtime/bin/python3")
         process.arguments=["-BESs",root.appendingPathComponent("patch.pyc").path,action,"--app",path]
             + (logs ? ["--diagnostics"] : [])
         process.standardOutput=pipe

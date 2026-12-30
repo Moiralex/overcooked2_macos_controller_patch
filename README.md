@@ -9,9 +9,9 @@ that stops while a stick is still held.
 
 ## Requirements
 
-- An Apple Silicon Mac running macOS 26
+- macOS 13 Ventura or later
 - Overcooked! 2 installed through Steam
-- Rosetta to run the Intel version of the game
+- Rosetta on Apple Silicon Macs to run the Intel game
 
 Steam Input is optional. The following controllers have built-in profiles
 and have been tested together in four-player gameplay.
@@ -92,8 +92,12 @@ and lets the game register brief taps between updates.
 
 ## Build from source
 
-Building the setup app requires Apple's Command Line Tools and Homebrew
-Python 3.11. Run these commands from the repository root to build and open it.
+The command-line patcher requires Python 3.9 or later and Apple's Command
+Line Tools. To build the app, install `uv` with `brew install uv`. The build
+uses it to obtain a portable Python 3.12 runtime. Users of the packaged app
+don't need to install Python.
+
+Run these commands from the repository root to build for your Mac.
 
 ```sh
 ./package.sh
@@ -107,16 +111,16 @@ a separate test copy on APFS, then run `./test.sh`.
 
 Merge changes into `release` and push the branch. GitHub Actions builds and
 checks the disk image on each push. To publish, tag a tested commit on that
-branch with a new version such as `v1.0.0` and push the tag.
+branch with a new version such as `v1.0.1` and push the tag.
 
 ```sh
 git switch release
 git push -u origin release
-git tag -a v1.0.0 -m "Overcooked Controller Setup 1.0.0"
-git push origin v1.0.0
+git tag -a v1.0.1 -m "Overcooked Controller Setup 1.0.1"
+git push origin v1.0.1
 ```
 
 The [release workflow](.github/workflows/release.yml) attaches the DMG and
 its SHA-256 checksum to the GitHub release. The download link above points
 to the latest published DMG. To build those files locally without publishing,
-run `./release.sh v1.0.0`. Both files appear in `build/`.
+run `./release.sh v1.0.1`. Both files appear in `build/`.

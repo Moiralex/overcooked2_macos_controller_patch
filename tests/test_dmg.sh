@@ -19,7 +19,7 @@ ditto "$mount/Overcooked Controller Setup.app" "$app"
 codesign --verify --deep --strict "$app"
 test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${1#v}"
 res="$app/Contents/Resources"
-"$res/runtime/bin/python3.11" -BESs "$res/patch.pyc" --help >/dev/null
+"$res/runtime/bin/python3" -BESs "$res/patch.pyc" --help >/dev/null
 test -x "$app/Contents/MacOS/Setup"
 test -f "$res/release/libOC2Native.dylib"
 test -f "$res/debug/libOC2Native.dylib"
