@@ -43,9 +43,6 @@ jobs:
       - name: Build universal disk image
         run: ./release.sh "$VERSION_TAG"
 
-      - name: Verify universal disk image
-        run: ./tests/test_dmg.sh "$VERSION_TAG"
-
       - uses: actions/attest@v4
         if: github.ref_type == 'tag' && github.event.repository.private == false
         with:

@@ -58,7 +58,12 @@ bundle_binary bin/python3.12 "$runtime/bin/python3"
 if otool -L "$host" | grep 'libpython3.12.dylib' >/dev/null; then
     bundle_binary lib/libpython3.12.dylib "$runtime/lib/libpython3.12.dylib"
 fi
-for mod in _bisect _blake2 _md5 _posixsubprocess _random _sha1 _sha2 _sha3 _struct binascii fcntl math select zlib _json; do
-    file="$mod.cpython-312-darwin.so"
-    bundle_binary "lib/python3.12/lib-dynload/$file" "$dyn/$file"
+# Python builds can provide modules as built-ins, optional accelerators or
+# shared libraries. Use the actual extension names from this Python build.
+for extension in "$lib"/lib-dynload/*.so; do
+    file=${extension##*/}
+    case "${file%%.*}" in
+        _bisect|_blake2|_md5|_posixsubprocess|_random|_sha1|_sha2|_sha3|_struct|binascii|fcntl|math|select|zlib|_json)
+            bundle_binary "lib/python3.12/lib-dynload/$file" "$dyn/$file" ;;
+    esac
 done
