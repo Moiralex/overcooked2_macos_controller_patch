@@ -30,7 +30,7 @@ compile_gui() {
     swiftc -target "$1-apple-macosx$target" -parse-as-library -swift-version 5 \
         -module-cache-path build/ModuleCache gui/Profile.swift gui/Setup.swift -o "$2"
 }
-if [[ -n "${ARM_PYTHON_ROOT:-}" ]]; then
+if [[ "${UNIVERSAL:-0}" == 1 ]]; then
     archs=(x86_64 arm64)
     compile_gui x86_64 build/Setup.x86_64
     compile_gui arm64 build/Setup.arm64

@@ -6,26 +6,40 @@ runtime="$res/runtime"
 dyn="$runtime/lib/python3.12/lib-dynload"
 mkdir -p "$runtime/bin" "$dyn"
 
-if [[ -z "${PYTHON_ROOT:-}" ]]; then
-    if ! command -v uv >/dev/null; then
-        echo 'Install uv (brew install uv) or set PYTHON_ROOT to a standalone CPython 3.12 installation.' >&2
-        exit 1
+# A release always contains both architectures. Compile bytecode using the
+# host interpreter and merge matching interpreter and extension binaries.
+if [[ "${UNIVERSAL:-0}" == 1 ]]; then
+    if [[ -z "${INTEL_PYTHON_ROOT:-}" || -z "${ARM_PYTHON_ROOT:-}" ]]; then
+        command -v uv >/dev/null || { echo 'Universal builds require uv (brew install uv).' >&2; exit 1; }
+        export UV_PYTHON_INSTALL_DIR
+        UV_PYTHON_INSTALL_DIR=$(mktemp -d "$PWD/build/python.XXXXXX")
+        trap 'rm -rf "$UV_PYTHON_INSTALL_DIR"' EXIT
+        uv python install --no-bin cpython-3.12-macos-x86_64-none cpython-3.12-macos-aarch64-none
+        intel=("$UV_PYTHON_INSTALL_DIR"/cpython-3.12.*-macos-x86_64-none)
+        INTEL_PYTHON_ROOT="${intel[0]}"
+        ARM_PYTHON_ROOT="${INTEL_PYTHON_ROOT%-x86_64-none}-aarch64-none"
     fi
-    uv python install 3.12
-    PYTHON_ROOT=$(uv python find --system --managed-python 3.12)
-    PYTHON_ROOT="${PYTHON_ROOT%/bin/*}"
+    roots=("$INTEL_PYTHON_ROOT" "$ARM_PYTHON_ROOT")
+    lipo "$INTEL_PYTHON_ROOT/bin/python3.12" -verify_arch x86_64
+    lipo "$ARM_PYTHON_ROOT/bin/python3.12" -verify_arch arm64
+    if [[ "$(uname -m)" == arm64 ]]; then
+        PYTHON_ROOT="$ARM_PYTHON_ROOT"
+    else
+        PYTHON_ROOT="$INTEL_PYTHON_ROOT"
+    fi
+else
+    if [[ -z "${PYTHON_ROOT:-}" ]]; then
+        uv python install 3.12
+        PYTHON_ROOT=$(uv python find --system --managed-python 3.12)
+        PYTHON_ROOT="${PYTHON_ROOT%/bin/*}"
+    fi
+    roots=("$PYTHON_ROOT")
 fi
 host="$PYTHON_ROOT/bin/python3.12"
 lib="$PYTHON_ROOT/lib/python3.12"
 "$host" -I scripts/bytecode.py "$lib" "$res"
 cp "$lib/LICENSE.txt" "$runtime/"
 
-# An Intel runner can execute the x86_64 slice while also shipping native arm64.
-# Apple Silicon development builds need only the local slice.
-roots=("$PYTHON_ROOT")
-if [[ -n "${ARM_PYTHON_ROOT:-}" ]]; then
-    roots+=("$ARM_PYTHON_ROOT")
-fi
 bundle_binary() {
     local relative=$1 destination=$2 root
     local files=()

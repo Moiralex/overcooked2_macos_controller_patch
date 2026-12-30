@@ -12,7 +12,7 @@ trap 'rm -rf "$work"' EXIT
 stage="$work/image"
 name="Overcooked Controller Setup"
 dmg=OvercookedControllerSetup.dmg
-RELEASE_VERSION="${1#v}" OUTPUT_DIR="$stage" ./package.sh
+UNIVERSAL=1 RELEASE_VERSION="${1#v}" OUTPUT_DIR="$stage" ./package.sh
 ln -s /Applications "$stage/Applications"
 if [[ -n $(find "$stage" -type f \( -name '*.py' -o -name '*.swift' -o -name '*.c' -o -name '*.dll' \) -print -quit) ]]; then
     echo "Unexpected source or game files in the release." >&2

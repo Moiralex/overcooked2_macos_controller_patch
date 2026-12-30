@@ -5,13 +5,17 @@ Steam version of Overcooked! 2. It addresses two problems in local multiplayer:
 controllers the game fails to recognize, and missed button presses or movement
 that stops while a stick is still held.
 
-[**Download the latest macOS release**](https://github.com/Moiralex/overcooked2_macos_controller_patch/releases/latest/download/OvercookedControllerSetup.dmg)
+[**Download the universal macOS installer**](https://github.com/Moiralex/overcooked2_macos_controller_patch/releases/latest/download/OvercookedControllerSetup.dmg)
 
-## Requirements
+## Compatibility
 
-- macOS 13 Ventura or later
-- Overcooked! 2 installed through Steam
-- Rosetta on Apple Silicon Macs to run the Intel game
+The universal installer targets Intel and Apple Silicon Macs running macOS
+13 Ventura or later. On Apple Silicon, the Steam version of Overcooked! 2
+requires Rosetta.
+
+**Tested on macOS 26.7.3 on Apple Silicon.** Earlier macOS versions back to
+Ventura should work, but have not been tested. Testing on Intel hardware is
+also pending.
 
 Steam Input is optional. The following controllers have built-in profiles
 and have been tested together in four-player gameplay.
@@ -110,8 +114,8 @@ a separate test copy on APFS, then run `./test.sh`.
 ## Publishing a release
 
 Merge changes into `release` and push the branch. GitHub Actions builds and
-checks the disk image on each push. To publish, tag a tested commit on that
-branch with a new version such as `v1.0.1` and push the tag.
+checks one universal disk image on each push. Once the build passes, tag the
+tested commit with a new version such as `v1.0.1` and push the tag.
 
 ```sh
 git switch release
@@ -121,6 +125,6 @@ git push origin v1.0.1
 ```
 
 The [release workflow](.github/workflows/release.yml) attaches the DMG and
-its SHA-256 checksum to the GitHub release. The download link above points
-to the latest published DMG. To build those files locally without publishing,
-run `./release.sh v1.0.1`. Both files appear in `build/`.
+its SHA-256 checksum to the GitHub release. To build locally without publishing,
+run `./release.sh v1.0.1`. The script uses `uv` to download both Python
+architectures and writes the DMG and checksum to `build/`.

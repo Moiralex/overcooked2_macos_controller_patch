@@ -34,21 +34,9 @@ jobs:
             echo "VERSION_TAG=v0.0.0" >> "$GITHUB_ENV"
           fi
 
-      - name: Install portable Python for both architectures
-        env:
-          UV_PYTHON_INSTALL_DIR: ${{ runner.temp }}/python
+      - name: Build and verify universal disk image
         run: |
           command -v uv >/dev/null || brew install uv
-          uv python install --no-bin cpython-3.12-macos-x86_64-none cpython-3.12-macos-aarch64-none
-          intel=("$UV_PYTHON_INSTALL_DIR"/cpython-3.12.*-macos-x86_64-none)
-          test -x "$intel/bin/python3.12"
-          arm="${intel%-x86_64-none}-aarch64-none"
-          test -x "$arm/bin/python3.12"
-          echo "PYTHON_ROOT=$intel" >> "$GITHUB_ENV"
-          echo "ARM_PYTHON_ROOT=$arm" >> "$GITHUB_ENV"
-
-      - name: Build and verify disk image
-        run: |
           ./release.sh "$VERSION_TAG"
           ./tests/test_dmg.sh "$VERSION_TAG"
 
@@ -64,5 +52,5 @@ jobs:
         run: |
           gh release create "$VERSION_TAG" --verify-tag \
             --title "Overcooked Controller Setup $VERSION_TAG" \
-            --notes "For macOS 13 or later. Open the DMG and drag the app into Applications. This build is ad-hoc signed and has not been notarized by Apple." \
+            --notes "Universal installer for Intel and Apple Silicon Macs running macOS 13 or later. Open the DMG and drag the app into Applications. This build is ad-hoc signed and has not been notarized by Apple." \
             build/OvercookedControllerSetup.dmg build/OvercookedControllerSetup.dmg.sha256
