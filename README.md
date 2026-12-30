@@ -114,24 +114,6 @@ open "build/Overcooked Controller Setup.app"
 To run the tests, quit the game and run `python3 patch.py build` to create
 a separate test copy on APFS, then run `./test.sh`.
 
-## Publishing a release
-
-Merge changes into `release` and push the branch. GitHub Actions builds and
-checks one universal disk image on each push. Once the build passes, tag the
-tested commit with a new version such as `v1.0.1` and push the tag.
-
-```sh
-git switch release
-git push -u origin release
-git tag -a v1.0.1 -m "Overcooked Controller Setup 1.0.1"
-git push origin v1.0.1
-```
-
-The [release workflow](.github/workflows/release.yml) attaches the DMG and
-its SHA-256 checksum to the GitHub release. To build locally without publishing,
-run `./release.sh v1.0.1`. The script uses `uv` to download both Python
-architectures and writes the DMG and checksum to `build/`.
-
 ## License
 
 The controller patch is available under the [MIT License](LICENSE).
