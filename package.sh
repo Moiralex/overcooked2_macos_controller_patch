@@ -20,6 +20,7 @@ for mode in release debug; do
     clang -arch x86_64 -Wall -Werror -O2 -DDIAGNOSTICS=$flag -dynamiclib -install_name @loader_path/libOC2Native.dylib -framework CoreFoundation -framework IOKit native/native.c -o "$res/$mode/libOC2Native.dylib"
 done
 codesign -fs - "$res"/{release,debug}/*.dylib
+cp LICENSE "$res/LICENSE.txt"
 cp gui/Info.plist "$contents"
 if [[ -n "${RELEASE_VERSION:-}" ]]; then
     for key in CFBundleVersion CFBundleShortVersionString; do

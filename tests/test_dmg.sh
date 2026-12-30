@@ -20,6 +20,7 @@ codesign --verify --deep --strict "$app"
 test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "${1#v}"
 python3 scripts/check_bundle.py "$app" x86_64 arm64
 res="$app/Contents/Resources"
+cmp LICENSE "$res/LICENSE.txt"
 "$res/runtime/bin/python3" -BESs "$res/patch.pyc" --help >/dev/null
 test -x "$app/Contents/MacOS/Setup"
 test -f "$res/release/libOC2Native.dylib"
